@@ -2,7 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
-/** The look alone, for an element that cannot be a `<span>`. */
+/** The look alone, for an element that cannot be a `<span>`. A fill with a visible edge is a button's (`button.tsx`): a badge has one or the other, but for the three that carry a state's colour. */
 export const badgeVariants = cva(
   "inline-flex shrink-0 items-center whitespace-nowrap rounded-md border font-medium [&_svg]:shrink-0",
   {
@@ -11,7 +11,11 @@ export const badgeVariants = cva(
         /** A fact. */
         neutral: "border-hairline text-muted-foreground",
         /** The fact that matters here, or something finished (with a tick). */
-        strong: "border-hairline bg-elevated text-foreground",
+        strong: "border-transparent bg-elevated text-foreground",
+        /** Coming in right now. */
+        download: "border-transparent bg-work-download/12 text-foreground",
+        /** Being installed right now. */
+        install: "border-transparent bg-work-install/12 text-foreground",
         /** In force right now. */
         live: "border-brand/35 bg-brand/10 text-foreground",
         warning: "border-warning/40 bg-warning/10 text-warning",

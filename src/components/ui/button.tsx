@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
   [
-    "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-medium",
+    // Every kind has the edge, so that all are as wide and a change of kind moves nothing.
+    "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-transparent font-medium",
     "transition-[background-color,border-color,color,scale] duration-150 ease-out",
     // Press: a small sink, `scale` only (a transform: no layout); none when disabled or with reduced motion.
     "enabled:motion-safe:active:scale-[0.97]",
@@ -15,13 +16,20 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
+        /** What this screen is for: one at a time. */
         primary:
-          "bg-brand-strong text-primary-foreground hover:bg-brand-strong-hover disabled:hover:bg-brand-strong [--ink-text-dot:currentColor] [--ink-text:currentColor]",
+          "border-brand-control bg-brand-strong text-primary-foreground hover:bg-brand-strong-hover disabled:hover:bg-brand-strong [--ink-text-dot:currentColor] [--ink-text:currentColor]",
+        /** A real action beside it. */
         secondary:
-          "border border-hairline bg-elevated text-foreground hover:border-hairline-strong hover:bg-elevated-hover disabled:hover:bg-elevated",
+          "border-button-edge bg-button text-foreground hover:bg-button-hover disabled:hover:bg-button",
+        /** Deletes now: the last button of a question. */
         danger:
-          "border border-destructive/40 bg-elevated text-destructive hover:border-destructive/60 hover:bg-elevated-hover disabled:hover:bg-elevated [--ink-text-dot:currentColor] [--ink-text:currentColor]",
-        ghost: "text-muted-foreground hover:bg-elevated hover:text-foreground disabled:hover:bg-transparent",
+          "border-destructive/80 bg-transparent text-destructive hover:border-destructive hover:bg-danger-hover disabled:hover:border-destructive/80 disabled:hover:bg-transparent [--ink-text-dot:currentColor] [--ink-text:currentColor]",
+        /** Tools, and the way out of a question. */
+        ghost: "text-muted-foreground hover:bg-control-hover hover:text-foreground disabled:hover:bg-transparent disabled:hover:text-muted-foreground",
+        /** Opens the question whether to delete: calm until it is pointed at. */
+        quietDanger:
+          "text-muted-foreground hover:bg-danger-hover hover:text-destructive focus-visible:text-destructive disabled:hover:bg-transparent disabled:hover:text-muted-foreground",
       },
       size: {
         sm: "h-8 px-3 text-[13px]",

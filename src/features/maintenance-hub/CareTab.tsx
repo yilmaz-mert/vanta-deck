@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
@@ -153,7 +154,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
       <div className="grid grid-cols-1 gap-x-8 gap-y-6 p-5 @4xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
         <div className="min-w-0">
           <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{c.cleanable}</h2>
-          <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{formatBytes(cleanable)}</p>
+          <p className="numeric mt-3 text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground"><Figure unit={11}>{formatBytes(cleanable)}</Figure></p>
           <div
             role="img"
             aria-label={c.breakdown(categories.map((x) => `${categoryLabel(x.category)} ${formatBytes(x.bytes)}`).join(", ") || c.none)}
@@ -169,7 +170,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
                 <li key={x.category} className="flex items-center gap-1.5">
                   <span aria-hidden className={cn("size-2 rounded-[3px]", CATEGORY_SWATCH[x.category])} />
                   {categoryLabel(x.category)}
-                  <span className="numeric text-foreground">{formatBytes(x.bytes)}</span>
+                  <span className="numeric text-foreground"><Figure>{formatBytes(x.bytes)}</Figure></span>
                 </li>
               ))}
             </ul>
@@ -209,7 +210,7 @@ function HealthHero({ runtimes, caches }: { runtimes: RuntimeStatus[]; caches: C
           <div className="min-w-0">
             <dt className="text-[12px] text-faint">{c.totalFreed}</dt>
             <dd className="mt-1 text-[13px] text-muted-foreground">
-              <span className="numeric text-foreground">{stats ? formatBytes(stats.totalFreedBytes) : "…"}</span>
+              <span className="numeric text-foreground"><Figure>{stats ? formatBytes(stats.totalFreedBytes) : "…"}</Figure></span>
               <span className="mx-2 text-faint">·</span>
               {stats && stats.cleanRuns > 0 ? (
                 <Rich
@@ -466,12 +467,12 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
         ) : null}
 
         {/* Stays at the window's lower edge while the rows go by: what is ticked and the button that cleans it are always in view. */}
-        <footer className="sticky bottom-0 z-10 mt-2 flex flex-wrap items-center gap-3 rounded-b-[13px] border-t border-hairline bg-surface px-5 py-3.5">
+        <footer className="sticky bottom-0 z-10 mt-2 flex flex-wrap items-center gap-3 rounded-b-[9px] border-t border-hairline bg-surface px-5 py-3.5">
           {report ? (
             <p className="flex items-center gap-2 text-[13px] text-muted-foreground" aria-live="polite">
               <CheckCircle2 className="size-4 shrink-0 text-foreground" aria-hidden />
               <span>
-                <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground">{formatBytes(report.total.freedBytes)}</span> }} />
+                <Rich text={c.lastClean} values={{ freed: <span className="numeric text-foreground"><Figure>{formatBytes(report.total.freedBytes)}</Figure></span> }} />
                 {report.total.skippedFiles > 0 ? (
                   <Rich text={c.skippedInUse} values={{ count: <span className="tabular-nums">{formatCount(report.total.skippedFiles)}</span> }} />
                 ) : null}
@@ -479,7 +480,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
             </p>
           ) : (
             <p className="text-[13px] text-muted-foreground">
-              <Rich text={c.selected} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
+              <Rich text={c.selected} values={{ size: <span className="numeric text-foreground"><Figure>{formatBytes(chosenBytes)}</Figure></span> }} />
             </p>
           )}
           <Button
@@ -502,7 +503,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
               {chosen.map((x) => (
                 <li key={x.id} className="flex items-baseline gap-3">
                   <span className="min-w-0 flex-1 truncate text-foreground">{c.caches[x.id].label}</span>
-                  <span className="numeric text-muted-foreground">{formatBytes(x.bytes)}</span>
+                  <span className="numeric text-muted-foreground"><Figure>{formatBytes(x.bytes)}</Figure></span>
                 </li>
               ))}
             </ul>
@@ -525,7 +526,7 @@ function CachePanel({ caches, className }: { caches: CacheTarget[]; className?: 
               </p>
             ) : null}
             <p className="mt-3 border-t border-hairline pt-3 text-[13px] text-muted-foreground">
-              <Rich text={c.total} values={{ size: <span className="numeric text-foreground">{formatBytes(chosenBytes)}</span> }} />
+              <Rich text={c.total} values={{ size: <span className="numeric text-foreground"><Figure>{formatBytes(chosenBytes)}</Figure></span> }} />
             </p>
           </DialogBody>
           <DialogFooter className="justify-end">
@@ -559,7 +560,7 @@ function GroupHeading({ title, note, warn, bytes }: { title: string; note: strin
           {warn}
         </Badge>
       ) : null}
-      <span className="numeric ml-auto text-[12px] text-muted-foreground">{bytes > 0 ? formatBytes(bytes) : "—"}</span>
+      <span className="numeric ml-auto text-[12px] text-muted-foreground"><Figure>{bytes > 0 ? formatBytes(bytes) : "—"}</Figure></span>
     </div>
   );
 }
@@ -595,7 +596,7 @@ function CacheRow({
       <label className={cn("flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5", available ? "cursor-pointer" : "cursor-default opacity-55")}>
         <input
           type="checkbox"
-          className="mt-0.5 size-4 shrink-0 accent-brand"
+          className="mt-0.5 size-4 shrink-0 accent-brand-control"
           disabled={!available}
           checked={available && checked}
           onChange={(e) => onToggle(e.target.checked)}
@@ -612,7 +613,7 @@ function CacheRow({
           ) : c.path === null ? (
             <span className="font-sans text-faint">{m.care.absent}</span>
           ) : c.bytes > 0 ? (
-            formatBytes(c.bytes)
+            <Figure>{formatBytes(c.bytes)}</Figure>
           ) : (
             <span className="font-sans text-faint">{m.care.empty}</span>
           )}

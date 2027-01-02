@@ -243,7 +243,7 @@ function RemoveRow() {
   return (
     <div data-setting="clawdstage-remove" className="flex items-center gap-4 px-1">
       <p className="min-w-0 flex-1 text-[12px] text-faint">{t.version(version)}</p>
-      <BusyButton busy={busy === "remove"} icon={<Trash2 aria-hidden />} size="sm" variant="ghost" className="text-destructive" disabled={busy !== null} onClick={() => ask("remove")}>
+      <BusyButton busy={busy === "remove"} icon={<Trash2 aria-hidden />} size="sm" variant="quietDanger" disabled={busy !== null} onClick={() => ask("remove")}>
         {t.remove.open}
       </BusyButton>
     </div>

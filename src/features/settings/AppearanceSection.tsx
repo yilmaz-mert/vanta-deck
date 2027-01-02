@@ -164,7 +164,7 @@ function Swatches<T extends string>({
             value === key ? "border-brand" : "border-hairline hover:border-hairline-strong",
           )}
         >
-          <span data-palette={key} aria-hidden className="flex h-10 items-end gap-1 rounded-[7px] bg-canvas p-1.5">
+          <span data-palette={key} aria-hidden className="flex h-10 items-end gap-1 rounded-[5px] bg-canvas p-1.5">
             <span className="card-edge h-full flex-1 rounded-[3px] border border-card-border bg-surface p-1">
               <span className="block h-1 w-3/4 rounded-full bg-foreground" />
               <span className="mt-1 block h-1 w-1/2 rounded-full bg-faint" />
@@ -237,6 +237,8 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
   const id = useId();
   const [open, setOpen] = useState(false);
   const [hex, setHex] = useState(accent ?? "");
+  // Not wrong while it is still being typed.
+  const [typing, setTyping] = useState(false);
   const value = hex.trim().startsWith("#") ? hex.trim() : `#${hex.trim()}`;
   const valid = isHexColor(value);
   const submit = (e: FormEvent) => {
@@ -271,14 +273,14 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
         {/* Modal: the list under it does not scroll while it is open, so it stays beside its field. */}
         <Popover modal open={open} onOpenChange={setOpen}>
           <PopoverAnchor asChild>
-            <div className="flex h-8 w-[128px] items-center gap-1.5 rounded-lg border border-hairline bg-canvas pr-1 pl-1 transition-[border-color] duration-150 focus-within:border-brand hover:border-hairline-strong">
+            <div className="flex h-8 w-[128px] items-center gap-1.5 rounded-lg border border-input bg-field pr-1 pl-1 transition-[border-color] duration-150 focus-within:border-brand hover:border-field-border-hover has-[[aria-invalid=true]]:border-destructive">
               <PopoverTrigger asChild>
                 <button
                   type="button"
                   data-accent-trigger={theme}
                   aria-label={t.picker.open}
                   title={t.picker.open}
-                  className="relative size-6 shrink-0 overflow-hidden rounded-[5px] border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="relative size-6 shrink-0 overflow-hidden rounded-sm border border-hairline outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   style={{ backgroundColor: valid ? shown(value) : accent ? shown(accent) : undefined }}
                 >
                   {valid || accent ? null : <span aria-hidden className="absolute inset-0 bg-hatch" />}
@@ -290,12 +292,16 @@ function AccentPicker({ theme, palette, accent, onChange }: AccentProps & { pale
               <input
                 id={id}
                 value={hex}
-                onChange={(e) => setHex(e.target.value)}
+                onChange={(e) => {
+                  setTyping(true);
+                  setHex(e.target.value);
+                }}
+                onBlur={() => setTyping(false)}
                 placeholder="#5c9ac4"
                 maxLength={7}
                 spellCheck={false}
                 autoComplete="off"
-                aria-invalid={hex !== "" && !valid ? true : undefined}
+                aria-invalid={hex !== "" && !valid && (!typing || hex.trim().length >= 7) ? true : undefined}
                 className="numeric h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none select-text placeholder:text-faint"
               />
             </div>

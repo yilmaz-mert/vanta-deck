@@ -4,6 +4,7 @@ import { closeConfirm, confirmDownload, formatSize, loadTorrentSettings, useTorr
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { intlTag, useT } from "@/i18n";
 import { Dot } from "@/i18n/rich";
 import { plainSize } from "@/lib/format";
@@ -206,7 +207,6 @@ function Question({ title, preview }: { title: string; preview: TorrentPreview |
         />
       </DialogBody>
       <DialogFooter className="justify-end">
-        {elsewhere ? null : <p className="mr-auto min-w-0 text-[12px] text-faint">{c.untilConfirmed}</p>}
         <Button variant="ghost" onClick={closeConfirm} disabled={adding}>
           {t.common.cancel}
         </Button>
@@ -302,7 +302,7 @@ function FilesAndFolder({
           </span>
           {/* Open, the folder stands right below; the size follows every tick. */}
           {shown ? (
-            <span className="numeric shrink-0">{plainSize(bytes)}</span>
+            <span className="numeric shrink-0"><Figure>{plainSize(bytes)}</Figure></span>
           ) : (
             <>
               <span className="shrink-0">{before}</span>
@@ -465,7 +465,7 @@ function Group({
             <li key={name}>
               <label className={cn("flex items-center gap-3 px-4 py-1.5 text-[13px]", onToggle && "cursor-pointer hover:bg-highlight")}>
                 {onToggle ? (
-                  <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={on} onChange={() => onToggle(indices)} disabled={disabled} aria-label={name} />
+                  <input type="checkbox" className="size-4 shrink-0 accent-brand-control" checked={on} onChange={() => onToggle(indices)} disabled={disabled} aria-label={name} />
                 ) : (
                   <File className="size-4 shrink-0 text-faint" aria-hidden />
                 )}
@@ -473,7 +473,7 @@ function Group({
                   {name}
                 </span>
                 {language !== null ? <span className="shrink-0 text-[12px] text-muted-foreground">{names.of(language)}</span> : null}
-                <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground">{formatSize(bytes)}</span>
+                <span className="numeric ml-auto shrink-0 text-[12px] text-muted-foreground"><Figure>{formatSize(bytes)}</Figure></span>
               </label>
             </li>
           );

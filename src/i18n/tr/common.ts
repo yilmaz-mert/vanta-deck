@@ -8,6 +8,7 @@ export const common = {
   change: "Değiştir",
   apply: "Uygula",
   retry: "Yeniden dene",
+  clearSearch: "Aramayı temizle",
   copied: "Kopyalandı",
   copyPath: "Yolu kopyala",
   openInExplorer: "Gezgin'de aç",

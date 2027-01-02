@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { accentColors, contrast, darkenedFor } from "../src/lib/contrast.ts";
-import { installBarState, installRatio, isInstalling, neverLoaded, rowBarState, rowRatio, shownWork, summarizeDownloads } from "../src/lib/torrent-summary.ts";
+import { en } from "../src/i18n/en/index.ts";
+import { tr } from "../src/i18n/tr/index.ts";
+import { installBarState, installRatio, isInstalling, longestLeft, neverLoaded, rowBarState, rowRatio, shownWork, summarizeDownloads, totalShare } from "../src/lib/torrent-summary.ts";
 
 const row = (id, status, extra = {}) => ({ id, status, downloadSpeed: 0, progressBytes: 10, totalBytes: 100, progressKnown: true, ...extra });
 
@@ -98,4 +100,23 @@ test("a picked accent is darkened on light surfaces only as far as reading it ta
   assert.equal(amber.fill, "#f59e0b", "two tones: the fill stays bright, the ink is deep");
   assert.ok(contrast(amber.onFill, amber.fill) >= 7 && amber.ink !== amber.fill);
   assert.equal(accentColors("#f43f5e", latte, false).onFill, "#ffffff", "close to readable: darkened, the label stays white");
+});
+
+test("the total of the downloads: the share the sidebar shows, and the time until the last is here", () => {
+  const rows = [row(1, "downloading", { etaSecs: 60, progressBytes: 30 }), row(2, "downloading", { etaSecs: 8_760 }), row(3, "paused", { etaSecs: null, progressBytes: 90 })];
+  assert.equal(totalShare(rows), shownWork(rows, null).ratio);
+  assert.equal(longestLeft(rows), 8_760, "a paused one is not waited for");
+  assert.equal(longestLeft([...rows, row(4, "downloading", { etaSecs: null })]), null, "one that nobody can tell");
+  assert.equal(longestLeft([...rows, row(4, "checking", { etaSecs: null })]), null);
+  assert.equal(longestLeft([row(1, "paused", { etaSecs: null })]), null);
+  // While none runs the line keeps its figure: what waits to go on.
+  assert.equal(totalShare([row(1, "paused", { progressBytes: 40 }), row(2, "seeding", { progressBytes: 100 })]), 0.4);
+  assert.equal(totalShare([row(1, "seeding")]), null);
+  assert.equal(totalShare([row(1, "paused", { progressBytes: 90 }), row(2, "checking")]), null, "a check counts what it has read");
+});
+
+test("the counts name only what there is", () => {
+  assert.equal(tr.torrent.page.summary(2, 0, 0, 0), "2 sürüyor");
+  assert.equal(tr.torrent.page.summary(2, 1, 1, 1), "2 sürüyor, 1 paylaşılıyor, 1 duraklatıldı, 1 hatalı");
+  assert.equal(en.torrent.page.summary(0, 0, 3, 0), "3 paused");
 });

@@ -168,7 +168,7 @@ function Slots({ games, run, onPick }: { games: readonly Game[]; run: "no" | "on
         <Slot key={game.id} game={game} small={small} run={run} onPick={onPick} />
       ))}
       {n > SMALL ? (
-        <li aria-label={t.more(n - shown.length)} className="numeric grid aspect-[2/3] place-items-center rounded-[10px] border border-dashed border-hairline-strong text-[13px] text-muted-foreground">
+        <li aria-label={t.more(n - shown.length)} className="numeric grid aspect-[2/3] place-items-center rounded-md border border-dashed border-hairline-strong text-[13px] text-muted-foreground">
           +{n - shown.length}
         </li>
       ) : null}
@@ -188,7 +188,7 @@ function Slot({ game, small, run, onPick }: { game: Game; small: boolean; run: "
           onClick={() => onPick(game.id)}
           aria-label={t.pickFor(game.title)}
           title={small ? t.pickFor(game.title) : undefined}
-          className="flex aspect-[2/3] w-full flex-col items-center justify-center gap-1.5 rounded-[10px] border border-hairline-strong bg-elevated px-1.5 text-center text-[13px] font-medium text-foreground outline-none hover:bg-elevated-hover focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex aspect-[2/3] w-full flex-col items-center justify-center gap-1.5 rounded-md border border-hairline-strong bg-elevated px-1.5 text-center text-[13px] font-medium text-foreground outline-none hover:bg-elevated-hover focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ImagePlus className="size-4" aria-hidden />
           {small ? null : (
@@ -202,7 +202,7 @@ function Slot({ game, small, run, onPick }: { game: Game; small: boolean; run: "
     );
   }
   return (
-    <li title={small ? game.title : undefined} className={cn("@container relative aspect-[2/3] overflow-hidden rounded-[10px] border bg-elevated", missing ? "border-dashed border-hairline-strong" : "border-hairline-strong")}>
+    <li title={small ? game.title : undefined} className={cn("@container relative aspect-[2/3] overflow-hidden rounded-md border bg-elevated", missing ? "border-dashed border-hairline-strong" : "border-hairline-strong")}>
       <CoverPlate id={game.id} title={game.title} />
       {missing ? (
         run === "on" && looking ? <VantaLoader size={small ? 16 : 20} className="absolute top-2 right-2" /> : null
@@ -416,7 +416,7 @@ function KeySteps({ visit, covers, refused, onAccepted }: { visit: number; cover
               className={cn(
                 "numeric placeholder:font-sans",
                 settled && "pr-10",
-                wrong ? "border-destructive/60 hover:border-destructive/60 focus-visible:border-destructive/60 focus-visible:ring-destructive/25" : opened && !hasKey && "border-brand hover:border-brand",
+                !wrong && opened && !hasKey && "border-brand hover:border-brand",
               )}
             />
             {settled ? <VantaLoader size={16} done={check.at === "accepted"} className="absolute top-2.5 right-3" /> : null}

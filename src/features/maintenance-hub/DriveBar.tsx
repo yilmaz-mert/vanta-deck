@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
+import { Figure } from "@/components/ui/figure";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { SegmentedStorageBar, type StorageSegment, StorageLegend } from "@/components/ui/segmented-storage-bar";
 import { formatWholePercent } from "@/lib/format";
@@ -60,8 +61,8 @@ export function DriveBar({ drive }: { drive: Drive }) {
           <Rich
             text={d.freeOfTotal}
             values={{
-              free: <span className={cn("numeric", crowded ? "text-warning" : "text-foreground")}>{formatBytes(drive.freeBytes)}</span>,
-              total: <span className="numeric">{formatBytes(drive.totalBytes)}</span>,
+              free: <span className={cn("numeric", crowded ? "text-warning" : "text-foreground")}><Figure>{formatBytes(drive.freeBytes)}</Figure></span>,
+              total: <span className="numeric"><Figure>{formatBytes(drive.totalBytes)}</Figure></span>,
             }}
           />
         </span>
@@ -102,7 +103,7 @@ export function DriveCard({
   return (
     <article
       className={cn(
-        "card-edge relative flex min-w-0 flex-col rounded-[14px] border bg-surface transition-colors duration-150",
+        "card-edge relative flex min-w-0 flex-col rounded-[10px] border bg-surface transition-colors duration-150",
         crowded ? "border-warning/45" : "border-card-border",
         selected && "border-brand! ring-1 ring-brand/50",
         className,
@@ -126,7 +127,7 @@ export function DriveCard({
             }
           : {})}
         className={cn(
-          "group flex flex-1 flex-col rounded-[13px] p-5 outline-none",
+          "group flex flex-1 flex-col rounded-[9px] p-5 outline-none",
           selectable && "cursor-pointer hover:bg-highlight/60 focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
@@ -156,9 +157,9 @@ export function DriveCard({
         </div>
         <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
           <span className={cn("numeric text-[28px] leading-none font-semibold tracking-[-0.025em]", crowded ? "text-warning" : "text-foreground")}>
-            {formatBytes(drive.freeBytes)}
+            <Figure unit={15}>{formatBytes(drive.freeBytes)}</Figure>
           </span>
-          <span className="numeric text-[13px] text-muted-foreground">/ {formatBytes(drive.totalBytes)}</span>
+          <span className="numeric text-[13px] text-muted-foreground">/ <Figure>{formatBytes(drive.totalBytes)}</Figure></span>
         </p>
 
         <SegmentedStorageBar segments={segmentsOf(drive)} total={drive.totalBytes} label={barLabel(drive)} className="mt-4" />
@@ -182,7 +183,7 @@ function Full({ drive }: { drive: Drive }) {
   const d = useT().maintenance.drive;
   return (
     <span>
-      <Rich text={d.full} values={{ percent: <span className="numeric">{formatWholePercent(usedPercent(drive))}</span> }} />
+      <Rich text={d.full} values={{ percent: <span className="numeric"><Figure>{formatWholePercent(usedPercent(drive))}</Figure></span> }} />
     </span>
   );
 }

@@ -5,6 +5,7 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { useT } from "@/i18n";
 
 export interface DeleteRequest {
@@ -53,7 +54,7 @@ export function DeleteBackupDialog({ request, onClose }: { request: DeleteReques
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{d.size}</dt>
-                <dd className="numeric mt-1 text-[13px] text-foreground">{formatBytes(request.bytes)}</dd>
+                <dd className="numeric mt-1 text-[13px] text-foreground"><Figure>{formatBytes(request.bytes)}</Figure></dd>
               </div>
             </dl>
             <p className="text-[13px] leading-relaxed text-muted-foreground">{d.local}</p>

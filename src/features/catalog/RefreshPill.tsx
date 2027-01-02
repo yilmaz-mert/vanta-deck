@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { useCatalog } from "@/app/catalog";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Figure } from "@/components/ui/figure";
 import { formatCount, useT } from "@/i18n";
 import { formatWholePercent } from "@/lib/format";
 import { DUR, EASE_OUT } from "@/lib/motion";
@@ -40,7 +41,7 @@ export function RefreshPill() {
               <>
                 <span>{first ? p.preparing : p.refreshing}</span>
                 {tool?.step && share !== null ? (
-                  <span className="numeric min-w-[4ch] text-right text-muted-foreground">{formatWholePercent(Math.floor(share * 100))}</span>
+                  <span className="numeric min-w-[4ch] text-right text-muted-foreground"><Figure>{formatWholePercent(Math.floor(share * 100))}</Figure></span>
                 ) : progress ? (
                   <span className="flex min-w-0 items-center gap-2.5 text-muted-foreground">
                     <span className="tabular-nums">

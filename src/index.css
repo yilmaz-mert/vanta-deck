@@ -386,7 +386,7 @@
   --surface: #eff1f5;
   --elevated: #d8dce6;
   --elevated-hover: #ccd0da;
-  --text: #4c4f69;
+  --text: #363950;
   --text-muted: #52556d;
   --text-faint: #5c5f77;
   --brand: #634c91;
@@ -422,6 +422,10 @@
  * `--highlight` on the light ones.
  * `--work-install`, `--work-download`: what is being unpacked and what is
  * coming in, right now; nothing else wears them.
+ * `--control-edge`: the edge of what has neither word nor icon to be known by (a switch), ≥3:1 on
+ * every ground, the paper's hollows included.
+ * `--control-hover`: what lights up under a button without a fill; on the light pages `--elevated`
+ * is the page's own tone. `--danger-hover` is opaque: red words on it stay ≥4.5:1 on a lit row too.
  */
 :root,
 [data-palette] {
@@ -436,6 +440,9 @@
   --row-selected: light-dark(var(--elevated), var(--highlight));
   --work-install: var(--brand);
   --work-download: var(--brand-alt);
+  --control-edge: light-dark(color-mix(in srgb, var(--text-faint) 84%, var(--surface)), color-mix(in srgb, var(--text-faint) 74%, var(--surface)));
+  --control-hover: light-dark(color-mix(in srgb, var(--text) 8%, transparent), var(--elevated));
+  --danger-hover: color-mix(in srgb, var(--destructive) 10%, var(--surface));
 }
 /* The second accent of these lies too close to the first to tell two bars apart. */
 [data-palette="abyssal-aqua"] {
@@ -443,15 +450,21 @@
 }
 [data-palette="tokyo-night"] {
   --work-download: #73daca;
+  --brand-control: #546dac;
 }
 [data-palette="nord-slate"] {
   --work-download: #a58fd8;
+  --brand-control: #6984a7;
+}
+[data-palette="catppuccin-mocha"] {
+  --brand-control: #944df1;
 }
 [data-palette="carbon-amber"] {
   --work-download: #7fb2d9;
 }
 [data-palette="emerald-night"] {
   --work-download: #60a5fa;
+  --brand-control: #0e7d5e;
 }
 [data-palette="daylight"],
 [data-palette="glacier-glass"],
@@ -489,7 +502,7 @@
   --brand-control: #4f88b0;
 }
 [data-palette="catppuccin-latte"] {
-  --brand-control: #8571b3;
+  --brand-control: #826eb0;
 }
 
 /* A white thumb would glare on the black; the shadow has to be deeper to show at all. */
@@ -553,7 +566,7 @@
 }
 
 :root {
-  --radius: 0.75rem;
+  --radius: 0.5rem;
 }
 
 /*
@@ -577,12 +590,56 @@
   --accent: var(--elevated);
   --accent-foreground: var(--text);
   --border: var(--hairline);
-  --input: var(--hairline);
   --ring: var(--brand);
 }
 /* Cards are the ground's black here: what floats has to stand off it. */
 [data-palette="obsidian"] {
   --popover: #111114;
+}
+
+/*
+ * What one writes, picks or presses on is told from its ground by its fill; the line only helps.
+ * The class that paints a ground names it too, so no control has to know where it stands.
+ * `--field`: on the light page a white sheet, on a light card (already a sheet) a tone darker; on
+ * the dark ones always a tone lighter. Its edge is about 2:1, and plain when it has the focus or an
+ * error: its words or its icon say what it is. `--segment`: the quiet ground under a row of radios.
+ * `--button`: stronger than a field everywhere, without a line on the dark palettes.
+ */
+:root,
+[data-palette] {
+  --ground: var(--canvas);
+  --sheet: color-mix(in srgb, white 60%, var(--surface));
+}
+.bg-canvas {
+  --ground: var(--canvas);
+  --sheet: color-mix(in srgb, white 60%, var(--surface));
+}
+.bg-surface {
+  --ground: var(--surface);
+  --sheet: color-mix(in srgb, var(--text) 5%, var(--surface));
+}
+.bg-popover {
+  --ground: var(--popover);
+  --sheet: color-mix(in srgb, var(--text) 5%, var(--popover));
+}
+.poster-card {
+  --ground: light-dark(var(--surface), color-mix(in srgb, var(--text) 7%, var(--canvas)));
+  --sheet: color-mix(in srgb, var(--text) 5%, var(--surface));
+}
+:root,
+[data-palette],
+.bg-canvas,
+.bg-surface,
+.bg-popover,
+.poster-card {
+  --field: light-dark(var(--sheet), color-mix(in srgb, var(--text) 5%, var(--ground)));
+  --field-border: light-dark(color-mix(in srgb, var(--text-faint) 50%, var(--ground)), color-mix(in srgb, var(--text-faint) 40%, var(--ground)));
+  --field-border-hover: light-dark(color-mix(in srgb, var(--text-faint) 80%, var(--ground)), color-mix(in srgb, var(--text-faint) 70%, var(--ground)));
+  --input: var(--field-border);
+  --segment: light-dark(color-mix(in srgb, var(--text) 3%, var(--ground)), color-mix(in srgb, var(--text) 4%, var(--ground)));
+  --button: light-dark(color-mix(in srgb, var(--text) 10%, var(--ground)), color-mix(in srgb, var(--text) 14%, var(--ground)));
+  --button-hover: light-dark(color-mix(in srgb, var(--text) 15%, var(--ground)), color-mix(in srgb, var(--text) 20%, var(--ground)));
+  --button-edge: light-dark(color-mix(in srgb, var(--text-faint) 30%, var(--ground)), transparent);
 }
 
 /*
@@ -620,6 +677,15 @@
   --color-hairline-strong: var(--hairline-strong);
   --color-highlight: var(--highlight);
   --color-row-selected: var(--row-selected);
+  --color-field: var(--field);
+  --color-field-border-hover: var(--field-border-hover);
+  --color-segment: var(--segment);
+  --color-button: var(--button);
+  --color-button-hover: var(--button-hover);
+  --color-button-edge: var(--button-edge);
+  --color-control-edge: var(--control-edge);
+  --color-control-hover: var(--control-hover);
+  --color-danger-hover: var(--danger-hover);
   --color-scrim: var(--scrim);
   --color-faint: var(--faint);
   --color-brand: var(--brand);
@@ -882,6 +948,17 @@
  */
 @utility card-edge {
   box-shadow: inset 0 1px 0 var(--card-rim), var(--card-shadow);
+}
+
+/*
+ * A card that begins with a picture (Oyun Kataloğu): the picture reaches its three edges, so there is
+ * no frame in a frame. On the light palettes a card like any other, on the dark ones a tone lighter
+ * than the page and without a line: beside covers a line on black reads as a wire.
+ */
+@utility poster-card {
+  background-color: var(--ground);
+  border: 1px solid light-dark(var(--card-border), transparent);
+  box-shadow: var(--card-shadow);
 }
 
 /* "Other" storage: hatched, never a colour that could read as a warning. */

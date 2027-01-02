@@ -1,6 +1,7 @@
 import { Bell, Download, Fan, type LucideIcon, Radar, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { onFor } from "@/app/game-mode-view";
+import { Figure } from "@/components/ui/figure";
 import { useT } from "@/i18n";
 import type { GameModePart } from "@/lib/tauri";
 import { everyWhileVisible } from "@/lib/visible-interval";
@@ -12,5 +13,5 @@ export function OnFor({ since }: { since: number | null }) {
   const time = useT().library.time;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => everyWhileVisible(() => setNow(Date.now()), 15_000), []);
-  return <>{onFor({ since }, now / 1000, time)}</>;
+  return <Figure>{onFor({ since }, now / 1000, time)}</Figure>;
 }

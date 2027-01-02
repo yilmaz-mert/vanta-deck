@@ -30,7 +30,7 @@ export function CommandPalette() {
       shouldFilter={false}
       loop
       overlayClassName="palette-overlay fixed inset-0 z-50 bg-scrim backdrop-blur-[2px]"
-      contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-2xl border border-hairline-strong bg-popover shadow-lift outline-none"
+      contentClassName="palette-content fixed left-1/2 top-[14vh] z-50 w-[min(640px,calc(100vw-48px))] -translate-x-1/2 overflow-hidden rounded-xl border border-hairline-strong bg-popover shadow-lift outline-none"
     >
       <div className="flex items-center gap-3 border-b border-hairline px-4">
         <Search className="size-4 shrink-0 text-faint" aria-hidden />
@@ -88,7 +88,7 @@ function Results({ list, onRun }: { list: RefObject<HTMLDivElement | null>; onRu
           key={command.id}
           value={command.id}
           onSelect={() => onRun(command)}
-          className="flex h-10 cursor-default items-center gap-3 rounded-[7px] px-2.5 text-[13px] text-muted-foreground data-[selected=true]:bg-row-selected data-[selected=true]:text-foreground"
+          className="flex h-10 cursor-default items-center gap-3 rounded-[5px] px-2.5 text-[13px] text-muted-foreground data-[selected=true]:bg-row-selected data-[selected=true]:text-foreground"
         >
           <command.icon className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
           <span className="truncate">{command.title}</span>

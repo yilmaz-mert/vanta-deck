@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useId, useRef } from "react";
+import { Figure } from "@/components/ui/figure";
 import { cn } from "@/lib/utils";
 
 /** `hold`: still under the pointer; `key`: one press, perhaps of many; `now`: meant as it is. */
@@ -51,7 +52,7 @@ export function Range({
         <label htmlFor={id} className="text-[12px] text-muted-foreground">
           {label}
         </label>
-        <span className={cn("numeric text-foreground", large ? "text-[28px] leading-none font-semibold tracking-[-0.02em]" : "text-[13px]")}>{format(value)}</span>
+        <span className={cn("numeric text-foreground", large ? "text-[28px] leading-none font-semibold tracking-[-0.02em]" : "text-[13px]")}>{large ? <Figure unit={15}>{format(value)}</Figure> : <Figure>{format(value)}</Figure>}</span>
       </div>
       <input
         ref={input}

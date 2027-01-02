@@ -8,8 +8,8 @@ import { CoverPlate } from "@/components/game/GameCover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
-import { CARD } from "@/components/ui/panel";
+import { Figure } from "@/components/ui/figure";
+import { SearchField } from "@/components/ui/search-field";
 import { Select } from "@/components/ui/select";
 import { dateFormat, formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -147,23 +147,14 @@ export function CatalogView() {
     <>
       {/* One row at every width: the search gives way, then the refresh button's word. */}
       <div className="mt-6 flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-          <Input
-            type="search"
-            aria-label={p.searchLabel}
-            placeholder={p.searchPlaceholder}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            className="pl-9 @2xl:pr-32"
-          />
-          <span
-            aria-live="polite"
-            className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 text-[12px] text-faint @2xl:block"
-          >
-            {total === null ? null : <Rich text={p.total} values={{ count: <span className="tabular-nums text-muted-foreground">{formatCount(total)}</span> }} />}
-          </span>
-        </div>
+        <SearchField
+          className="flex-1"
+          label={p.searchLabel}
+          placeholder={p.searchPlaceholder}
+          value={text}
+          onChange={setText}
+          aside={total === null ? null : <Rich text={p.total} values={{ count: <span className="tabular-nums text-muted-foreground">{formatCount(total)}</span> }} />}
+        />
         <Select
           aria-label={p.sort}
           className="w-auto min-w-[128px] shrink-0"
@@ -190,10 +181,10 @@ export function CatalogView() {
       ) : !loaded ? (
         <ul aria-hidden className="mt-5 grid grid-cols-2 gap-3 @[600px]:grid-cols-3 @4xl:grid-cols-4 @6xl:grid-cols-6">
           {Array.from({ length: 12 }, (_, i) => (
-            <li key={i} className={cn(CARD, "p-2.5")}>
-              <div className="aspect-[2/3] w-full animate-pulse rounded-[6px] bg-elevated" />
-              <div className="mt-3 h-3 w-2/3 animate-pulse rounded bg-elevated" />
-              <div className="mt-2 mb-1 h-3 w-1/3 animate-pulse rounded bg-elevated" />
+            <li key={i} className="poster-card rounded-[10px] pb-3">
+              <div className="aspect-[2/3] w-full animate-pulse rounded-t-[9px] bg-elevated" />
+              <div className="mx-3 mt-3 h-3 w-2/3 animate-pulse rounded bg-elevated" />
+              <div className="mx-3 mt-2 mb-1 h-3 w-1/3 animate-pulse rounded bg-elevated" />
             </li>
           ))}
         </ul>
@@ -285,15 +276,15 @@ function SourceChip({ name, pick, left, onClick }: { name: string; pick: SourceP
     <button
       type="button"
       aria-label={`${name}: ${p.pickState[pick ?? "none"]}`}
-      title={`${name}\n${p.pickHint}`}
+      title={`${name}\n${p.pickNext[pick ?? "none"]}`}
       onClick={onClick}
       className={cn(
         "flex h-7 max-w-[220px] min-w-[64px] items-center gap-1.5 rounded-md border px-2 text-[12px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring",
         pick === "only"
-          ? "border-brand/55 bg-brand/12 text-foreground"
+          ? "border-brand bg-brand/12 text-foreground"
           : pick === "hide"
-            ? "border-dashed border-hairline-strong text-faint hover:text-muted-foreground"
-            : cn("border-hairline text-muted-foreground hover:border-hairline-strong hover:text-foreground", left && "text-faint"),
+            ? "border-dashed border-input text-faint hover:text-muted-foreground"
+            : cn("border-input bg-field text-muted-foreground hover:border-field-border-hover hover:text-foreground", left && "text-faint"),
       )}
     >
       <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
@@ -326,8 +317,7 @@ function Pager({ page, pages, onGo }: { page: number; pages: number; onGo: (page
           aria-current={n === page ? "page" : undefined}
           aria-label={p.pageOf(n, pages)}
           onClick={() => n !== page && onGo(n)}
-            // The same frame, unseen: no number gets wider when it is the current one.
-            className={cn("tabular-nums min-w-9", n !== page && "border border-transparent")}
+            className="tabular-nums min-w-9"
         >
           {n}
         </Button>
@@ -352,7 +342,7 @@ function CardSize({ icon: Icon, label, size }: { icon: LucideIcon; label: string
     <span className="flex max-w-full items-center gap-1" title={`${label}: ${size}`}>
       <Icon aria-hidden className="size-3 shrink-0 text-faint" />
       <span className="sr-only">{label}</span>
-      <span className="numeric truncate">{size}</span>
+      <span className="numeric truncate"><Figure>{size}</Figure></span>
     </span>
   );
 }
@@ -377,8 +367,8 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
   };
 
   return (
-    <li className={cn(CARD, "flex h-full min-w-0 flex-col p-2.5")}>
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-[6px] border border-hairline bg-elevated">
+    <li className="poster-card flex h-full min-w-0 flex-col rounded-[10px]">
+      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-t-[9px] bg-elevated">
         {src !== null ? (
           <img
             key={src}
@@ -400,7 +390,7 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
         <MatchBadge match={item.libraryMatch} />
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col px-1 pt-2.5">
+      <div className="flex min-w-0 flex-1 flex-col px-3 pt-2.5 pb-3">
         <h2 className="line-clamp-2 text-[13px] leading-snug font-medium text-pretty text-foreground select-text" title={item.title}>
           {item.cleanTitle}
         </h2>
@@ -426,7 +416,7 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
           {action === "torrent" ? (
             <Button size="sm" variant="secondary" className="w-full" onClick={send}>
               <Download aria-hidden />
-              {p.sendToTorrent}
+              {p.download}
             </Button>
           ) : action === "links" ? (
             item.directHosts.slice(0, MAX_LINKS_SHOWN).map((host, index) => (
@@ -444,9 +434,8 @@ function CatalogCard({ item, showSource }: { item: CatalogItem; showSource: bool
               </Button>
             ))
           ) : (
-            <Button size="sm" variant="secondary" className="w-full" disabled>
-              {p.noLink}
-            </Button>
+            // Not a faded button: there is nothing to press. As tall as one, so that the cards of a row agree.
+            <p className="flex h-8 items-center text-[12px] text-faint">{p.noLink}</p>
           )}
         </div>
       </div>

@@ -57,8 +57,8 @@ export function NoticeHistoryChip() {
           className={cn(
             "mr-1 flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-[12px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
             quiet
-              ? "border-transparent text-faint hover:bg-elevated hover:text-muted-foreground"
-              : "border-hairline text-muted-foreground hover:border-hairline-strong hover:bg-elevated hover:text-foreground",
+              ? "border-transparent text-faint hover:bg-control-hover hover:text-muted-foreground"
+              : "border-hairline text-muted-foreground hover:border-hairline-strong hover:bg-control-hover hover:text-foreground",
             open && "border-hairline-strong bg-elevated text-foreground",
           )}
         >

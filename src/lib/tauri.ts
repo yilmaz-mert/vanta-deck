@@ -3108,7 +3108,7 @@ export const ipc = {
     resume: (id: number) => call("torrent_resume", { id }),
     remove: (id: number, deleteFiles: boolean) => call("torrent_remove", { id, deleteFiles }),
     openFolder: (id: number) => call("torrent_open_folder", { id }),
-    /** "Dosya kilidini bırak": a finished download leaves the engine, files kept. */
+    /** "Paylaşımı durdur": a finished download leaves the engine, files kept. */
     release: (id: number) => call("torrent_release", { id }),
     completed: () => call("torrent_completed_list", {}),
     /** Bytes freed; files are deleted only with `deleteFiles` (only the torrent's own). */

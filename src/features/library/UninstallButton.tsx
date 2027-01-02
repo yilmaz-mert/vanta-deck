@@ -20,7 +20,7 @@ function useRemoval(gameId: string) {
 }
 
 /** "Oyunu sil" as an icon (table rows, the top of the game's page); a disabled one says why on hover. */
-export function UninstallIconButton({ gameId, className }: { gameId: string; className?: string }) {
+export function UninstallIconButton({ gameId }: { gameId: string }) {
   const u = useT().library.uninstall;
   const game = useLibrary((s) => s.games.find((g) => g.id === gameId));
   const { removing, reason } = useRemoval(gameId);
@@ -29,8 +29,7 @@ export function UninstallIconButton({ gameId, className }: { gameId: string; cla
   return (
     <Button
       size="icon"
-      variant="ghost"
-      className={className}
+      variant="quietDanger"
       disabled={reason !== null}
       title={reason ?? status ?? u.action}
       aria-label={reason === null ? (status ?? u.actionOf(game.title)) : `${u.actionOf(game.title)}. ${reason}`}

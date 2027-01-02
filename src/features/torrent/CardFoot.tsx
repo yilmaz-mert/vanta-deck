@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-/** The page's one filled button is as wide as the quiet one it stands for (which has a border): the fill comes and goes, nothing else does. */
-export const FILLED = "border border-transparent";
-
 /**
  * The last lines of a finished download's card: how it stands, then what to do
  * about it. One button stands beside the text; `stacked`, the buttons have a

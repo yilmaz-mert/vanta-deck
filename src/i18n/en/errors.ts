@@ -15,7 +15,7 @@ export const errors: Messages["errors"] = {
   partialLeft: (count: number) => `${count} ${count === 1 ? "file" : "files"} couldn't be deleted; another program may have ${count === 1 ? "it" : "them"} open. Try again in a moment.`,
   partialOccupied: "This folder now holds a download or a game of your library; nothing was deleted.",
   holdsGame:
-    "A game in your library runs from this download's folder; nothing was deleted. To delete the game, first take the download off the list, then press «Delete game» on the game's page.",
+    "A game in your library runs from this download's folder; nothing was deleted. To delete the game, first take the download off the list, then press “Delete game” on the game's page.",
   sharedFolder:
     "Another download in the list uses this folder too; nothing was deleted. Take the one you no longer want off the list without deleting its files, then try again.",
   notFilm: "No film or series was found in this folder. Choose the folder the episodes are in.",
@@ -48,9 +48,9 @@ export const errors: Messages["errors"] = {
     busy: "SteamGridDB isn't answering right now. Try again in a little while.",
     keyNotStored: "The key could not be saved on this PC. Try again.",
   },
-  launchArgsControl: "Launch arguments can't contain line breaks or control characters",
-  launchArgsQuote: "A quote in the launch arguments is never closed",
-  launchArgsTooLong: (max) => `Launch arguments can be at most ${max} characters`,
+  launchArgsControl: "Launch options can't contain line breaks or control characters",
+  launchArgsQuote: "A quote in the launch options is never closed",
+  launchArgsTooLong: (max) => `Launch options can be at most ${max} characters`,
   notesTooLong: (max) => `A note can be at most ${max} characters`,
   library: {
     ignoreInvalid: "The folder to ignore must be a full folder path; a whole drive can't be ignored.",
@@ -82,7 +82,7 @@ export const errors: Messages["errors"] = {
     running: "A running game can't be moved; close the game first.",
     busy: "Another move is running; wait for it to finish.",
     inProgress: "The files are being moved; try again when it's done.",
-    steam: "Move Steam games in Steam → Settings → Storage.",
+    steam: "Move Steam games in Steam > Settings > Storage.",
     xbox: "Move Xbox games in the Xbox app.",
     sourceMissing: "The folder was not found.",
     sourceLink: "The folder is a link (symlink/junction) and can't be moved.",
@@ -111,7 +111,7 @@ export const errors: Messages["errors"] = {
     template: "Enter a plain address that starts with https://, without question marks, spaces or special characters.",
     read: "Couldn't read Windows' network settings.",
     failed: (step) => `Windows didn't accept the setting (step ${step}).`,
-    notApplied: "Windows isn't using the new servers. This network may have its own DNS in Windows Settings: Settings → Network & internet → the network's properties.",
+    notApplied: "Windows isn't using the new servers. This network may have its own DNS in Windows Settings: Settings > Network & internet > the network's properties.",
     noAutomatic: "This adapter has a fixed IP address; going back to automatic would leave it without a DNS server. Pick a provider instead.",
   },
   dpi: {

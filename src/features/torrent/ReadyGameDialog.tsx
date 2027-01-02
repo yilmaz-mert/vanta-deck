@@ -7,6 +7,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Fact, MoveProgress } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
 import { missingSpace } from "@/lib/folder-move";
@@ -88,7 +89,7 @@ function ReadyFlow({ item, moving, onClose }: { item: CompletedDownload; moving:
               <>
                 {sameDrive ? null : (
                   <span>
-                    <Rich text={t.torrent.install.freeSpace("{free}")} values={{ free: freeBytes === null ? t.torrent.install.unknown : <span className="numeric">{formatSize(freeBytes)}</span> }} />
+                    <Rich text={t.torrent.install.freeSpace("{free}")} values={{ free: freeBytes === null ? t.torrent.install.unknown : <span className="numeric"><Figure>{formatSize(freeBytes)}</Figure></span> }} />
                   </span>
                 )}
                 <span>{needed !== null ? t.library.move.tight(formatSize(needed)) : sameDrive ? r.sameDrive : r.otherDrive}</span>

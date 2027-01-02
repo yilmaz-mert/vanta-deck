@@ -231,7 +231,7 @@ export const hardware: Messages["hardware"] = {
       "The fans go back to the BIOS's own setting first.",
       "The VantaDeckHw service is stopped and deleted, and its program files are removed.",
       "Your profiles and fan names are kept in case you install it again.",
-      "The PawnIO driver stays: other programs may use it too. You can remove it in Windows Settings → Apps.",
+      "The PawnIO driver stays: other programs may use it too. You can remove it in Windows Settings > Apps.",
     ],
   },
   notices: {
@@ -241,7 +241,7 @@ export const hardware: Messages["hardware"] = {
     repaired: "Hardware service installed again",
     repairFailed: "Couldn't repair the hardware service",
     uninstalled: "Hardware service removed",
-    pawnioLeft: "The PawnIO driver stayed; you can remove it in Windows Settings → Apps.",
+    pawnioLeft: "The PawnIO driver stayed; you can remove it in Windows Settings > Apps.",
     restartNeeded: "The service had ended unexpectedly before. Restart the computer to give the fans back to the BIOS.",
     uninstallFailed: "Couldn't remove the hardware service",
     startFailed: "Couldn't start the hardware service",

@@ -241,7 +241,7 @@ export const hardware = {
       "Fanlar önce BIOS'un kendi ayarına döner.",
       "VantaDeckHw servisi durdurulur ve silinir, program dosyaları kaldırılır.",
       "Profillerin ve fan adların, yeniden kurarsan diye saklanır.",
-      "PawnIO sürücüsü kalır: başka programlar da kullanıyor olabilir. İstersen Windows Ayarları → Uygulamalar'dan kaldırabilirsin.",
+      "PawnIO sürücüsü kalır: başka programlar da kullanıyor olabilir. İstersen Windows Ayarları > Uygulamalar'dan kaldırabilirsin.",
     ],
   },
   notices: {
@@ -251,7 +251,7 @@ export const hardware = {
     repaired: "Donanım servisi yeniden kuruldu",
     repairFailed: "Donanım servisi onarılamadı",
     uninstalled: "Donanım servisi kaldırıldı",
-    pawnioLeft: "PawnIO sürücüsü kaldı; istersen Windows Ayarları → Uygulamalar'dan kaldırabilirsin.",
+    pawnioLeft: "PawnIO sürücüsü kaldı; istersen Windows Ayarları > Uygulamalar'dan kaldırabilirsin.",
     restartNeeded: "Servis daha önce beklenmedik biçimde kapanmıştı. Fanların BIOS ayarına dönmesi için bilgisayarı yeniden başlat.",
     uninstallFailed: "Donanım servisi kaldırılamadı",
     startFailed: "Donanım servisi başlatılamadı",

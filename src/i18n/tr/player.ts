@@ -2,6 +2,8 @@
 export const player = {
   watch: "İzle",
   goOn: "Devam et",
+  /** On a download's card, where "go on" alone reads as the download's. */
+  keepWatching: "İzlemeye devam et",
   /** Opens the list of its videos. */
   watchList: "İzle…",
   episodes: "Bölümler",
@@ -31,16 +33,16 @@ export const player = {
   },
   /** A video that still arrives: in a narrow column, and as a line of its own. */
   coming: {
-    preparing: { short: "Hazırlanıyor", text: "Hazırlanıyor: ilk kısım inince film başlar" },
+    preparing: { short: "Hazırlanıyor", text: "Hazırlanıyor, ilk kısım inince film başlar" },
     now: { short: "İzlenebilir", text: "Kesintisiz izlenebilir" },
-    wait: { short: (time: string) => `~${time} sonra`, text: (time: string) => `Kesintisiz izlemek için yaklaşık ${time} beklemek gerek` },
+    wait: { short: (time: string) => `~${time} sonra`, text: (time: string) => `Yaklaşık ${time} sonra kesintisiz izlenir` },
     tooSlow: { short: "Hız yetmiyor", text: "Bu hızla kesintisiz izlenemez" },
-    unknown: { short: "İniyor", text: "İniyor; kesintisiz izlenip izlenemeyeceği henüz belli değil" },
+    unknown: { short: "İniyor", text: "Ne zaman kesintisiz izleneceği henüz belli değil" },
     nobody: { short: "Kimse bağlı değil", text: "Şu an kimse bağlı değil" },
     offline: { short: "Bağlantı yok", text: "İnternet bağlantısı yok" },
-    paused: { short: "Duraklatıldı", text: "İndirme duraklatıldı; yalnızca inen kısım izlenir" },
+    paused: { short: "Duraklatıldı", text: "İndirme duraklatıldı, yalnızca inen kısım izlenir" },
     gameMode: { short: "Duraklatıldı", text: "Oyun modu ya da bir kural indirmeyi duraklattı" },
-    makesWay: { short: "Yol veriyor", text: "İzlenen filme yol veriyor; bunu açarsan inmeye devam eder" },
+    makesWay: { short: "Yol veriyor", text: "İzlenen filme yol veriyor, açarsan iner" },
     checking: { short: "Denetleniyor", text: "Dosyalar denetleniyor" },
     failed: { short: "Durdu", text: "İndirme bir hata yüzünden durdu" },
     of: (episode: string, text: string) => `${episode}: ${text}`,
@@ -57,7 +59,7 @@ export const player = {
     hide: "Arka planda sürdür",
     step: { program: "Emaki iniyor", starting: "Emaki başlatılıyor", engine: "mpv iniyor" },
     done: "Oynatıcı hazır",
-    doneHint: "Artık filmleri kartındaki «İzle» ile açabilirsin.",
+    doneHint: "Artık filmleri kartındaki “İzle” ile açabilirsin.",
   },
   notices: {
     canWatch: (title: string) => `Artık izlenebilir: ${title}`,

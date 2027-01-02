@@ -196,7 +196,7 @@ export const cloud: Messages["cloud"] = {
     steps: [
       {
         title: "Create a Google Cloud project",
-        detail: "Create a new project at console.cloud.google.com and enable the Google Drive API under APIs & Services → Library.",
+        detail: "Create a new project at console.cloud.google.com and enable the Google Drive API under APIs & Services > Library.",
       },
       {
         title: "Set up the OAuth consent screen",
@@ -205,7 +205,7 @@ export const cloud: Messages["cloud"] = {
       },
       {
         title: "Create a desktop client",
-        detail: "Credentials → Create credentials → OAuth client ID → Application type: Desktop app. No redirect URI is needed.",
+        detail: "Credentials > Create credentials > OAuth client ID > Application type: Desktop app. No redirect URI is needed.",
       },
       {
         title: "Paste the details here",

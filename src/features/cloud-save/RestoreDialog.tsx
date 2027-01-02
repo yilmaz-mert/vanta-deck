@@ -5,6 +5,7 @@ import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { useT } from "@/i18n";
 import type { StoreSave } from "@/lib/stores";
 
@@ -76,7 +77,7 @@ export function RestoreDialog({ request, onClose }: { request: RestoreRequest | 
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{r.size}</dt>
-                <dd className="numeric mt-1 text-[13px] text-foreground">{formatBytes(request.sizeBytes)}</dd>
+                <dd className="numeric mt-1 text-[13px] text-foreground"><Figure>{formatBytes(request.sizeBytes)}</Figure></dd>
               </div>
               <div>
                 <dt className="text-[12px] text-faint">{r.files}</dt>

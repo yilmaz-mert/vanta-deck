@@ -117,7 +117,7 @@ export const settings: Messages["settings"] = {
       light: "Lightness",
       hex: "Hex code",
       trouble: {
-        faint: "The button blends into the background.",
+        faint: "The button's fill is very close to the background.",
         warning: "Too close to the warning colour.",
         danger: "Too close to the error colour.",
       },
@@ -319,7 +319,7 @@ export const settings: Messages["settings"] = {
       roadmapView: "The roadmap gets shorter: the stages in one row, the current step on one line.",
       catalogList: "Suggested catalogs are added from the list on GitHub in one click; the list changes without an app update.",
       driveConnect: "Cloud Save needs no Google Cloud setup: sign in with a Google account, backups go to the user's own Drive.",
-      clawdstage: "Installed on request from Settings → Dev Mode; pauses by itself while a game runs.",
+      clawdstage: "Installed on request from Settings > Dev Mode; pauses by itself while a game runs.",
       consentBrand: "With a verified domain, Google's consent screen shows the app's name and icon.",
     },
   },

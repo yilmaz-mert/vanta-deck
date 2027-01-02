@@ -3,6 +3,7 @@ import { useT } from "@/i18n";
 import { linePieces } from "@/lib/hardware-telemetry";
 import { HISTORY_SECONDS, monotoneAreaPath, monotonePath } from "@/lib/speed-history";
 import { cn } from "@/lib/utils";
+import { Figure } from "./figure";
 
 const WIDTH = 240;
 
@@ -82,7 +83,7 @@ export function MiniSparkline({
               )}
               style={{ left: `${(point[0] / WIDTH) * 100}%` }}
             >
-              <span className="text-foreground">{format(value)}</span>
+              <span className="text-foreground"><Figure>{format(value)}</Figure></span>
               <span className="ml-2 font-sans text-faint">{shown === last ? t.common.now : `−${t.common.seconds(last - shown)}`}</span>
             </span>
           ) : null}

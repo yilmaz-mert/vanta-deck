@@ -21,6 +21,7 @@ import { SessionClock } from "@/components/game/SessionClock";
 import { Button } from "@/components/ui/button";
 import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
 import { GameCloudSection } from "@/features/cloud-save/GameCloudSection";
@@ -88,7 +89,7 @@ export function GameDetailView({ id }: { id: string }) {
           flyToGrid(game.id);
           closeGame();
         }}
-        className="-ml-2 mb-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground outline-none hover:bg-elevated hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        className="-ml-2 mb-4 inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted-foreground outline-none hover:bg-control-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ArrowLeft className="size-4" aria-hidden />
         {d.library}
@@ -99,7 +100,7 @@ export function GameDetailView({ id }: { id: string }) {
       {/* `data-cover-slot`: where a cover flight lands (`cover-flight.ts`); `data-part`: what opens after it. */}
       <div data-cover-slot={game.id} className="relative -mt-16 flex flex-wrap items-end gap-x-6 gap-y-4 px-6">
         <div className="relative w-[128px] shrink-0">
-          <GameCover game={game} eager className="w-full rounded-[12px] border border-hairline-strong shadow-lift" />
+          <GameCover game={game} eager className="w-full rounded-lg border border-hairline-strong shadow-lift" />
           <CoverStateBadge state={game.playState} stamp />
         </div>
         {/* Opens once the cover has passed: a cover gliding over a visible logo looked like an edge cropping it. */}
@@ -124,7 +125,7 @@ export function GameDetailView({ id }: { id: string }) {
               </Button>
               <PlayStateButton game={game} labelled={labelled} />
               <FavoriteButton game={game} />
-              <UninstallIconButton gameId={game.id} className="hover:text-destructive" />
+              <UninstallIconButton gameId={game.id} />
             </div>
           </div>
         </div>
@@ -188,7 +189,7 @@ function Hero({ game }: { game: Game }) {
     // `data-part` (fades in on opening) wraps the masked frame instead of carrying the mask itself:
     // a mask on an element whose opacity or contents are animated can flicker on the GPU.
     <div data-part="hero">
-      <div className="relative h-[260px] overflow-hidden rounded-[18px] border border-hairline bg-surface mask-b-from-60% @5xl:h-[320px] @7xl:h-[380px]">
+      <div className="relative h-[260px] overflow-hidden rounded-xl border border-hairline bg-surface mask-b-from-60% @5xl:h-[320px] @7xl:h-[380px]">
         {hero ? (
           <img src={hero} alt="" width={1920} height={620} decoding="async" draggable={false} className="absolute inset-0 size-full object-cover" />
         ) : (
@@ -397,7 +398,7 @@ function Stat({ term, large = false, words = false, children }: { term: string; 
     <div className="min-w-0">
       <dt className="text-[12px] text-faint">{term}</dt>
       <dd className={cn("mt-1 truncate text-foreground", words ? "tabular-nums" : "numeric", large ? "text-[20px] tracking-[-0.02em]" : "text-[13px]")}>
-        {children}
+        {typeof children !== "string" || words ? children : large ? <Figure unit={12}>{children}</Figure> : <Figure>{children}</Figure>}
       </dd>
     </div>
   );

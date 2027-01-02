@@ -7,6 +7,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { getT, useT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { dialogs, errorMessage, type Game, ipc } from "@/lib/tauri";
@@ -98,7 +99,7 @@ export function PickView({ title, target, onDone }: { title: string; /** Where i
                   </span>
                   {cut > 0 ? <span className="numeric mt-0.5 block truncate text-[12px] text-muted-foreground">{o.relative.slice(0, cut)}</span> : null}
                 </span>
-                {o.sizeBytes > 0 ? <span className="numeric shrink-0 text-[12px] text-muted-foreground">{formatBytes(o.sizeBytes)}</span> : null}
+                {o.sizeBytes > 0 ? <span className="numeric shrink-0 text-[12px] text-muted-foreground"><Figure>{formatBytes(o.sizeBytes)}</Figure></span> : null}
               </label>
             );
           })}

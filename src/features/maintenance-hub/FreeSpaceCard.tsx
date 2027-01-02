@@ -3,6 +3,7 @@ import { useCloud, useCloudGames } from "@/app/cloud";
 import { formatBytes, formatPlaytime, useLibrary } from "@/app/library";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { MoveGameIconButton, UninstallIconButton } from "@/features/library";
 import { formatCount, useT } from "@/i18n";
@@ -51,7 +52,7 @@ export function FreeSpaceCard() {
             <span className="tabular-nums text-[12px] text-muted-foreground">
               {fs.games(formatCount(picks.length), picks.length)}
               <Dot />
-              <span className="numeric text-foreground">{formatBytes(freedBytes(picks))}</span>
+              <span className="numeric text-foreground"><Figure>{formatBytes(freedBytes(picks))}</Figure></span>
             </span>
           ) : undefined
         }
@@ -100,11 +101,11 @@ function Row({ pick, cloud }: { pick: SpacePick<GameStorage>; cloud: CloudGame |
         <p className="truncate text-[13px] text-foreground">{g.title}</p>
         <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-muted-foreground">
           <span className="tabular-nums"><Dotted text={pick.never ? fs.never(days) : fs.idle(days)} /></span>
-          {playtime ? <span className="tabular-nums text-faint"><Rich text={fs.played("{time}")} values={{ time: <span className="numeric">{playtime}</span> }} /></span> : null}
+          {playtime ? <span className="tabular-nums text-faint"><Rich text={fs.played("{time}")} values={{ time: <span className="numeric"><Figure>{playtime}</Figure></span> }} /></span> : null}
           <SaveLine cloud={cloud} />
         </p>
       </div>
-      <span className="numeric w-[72px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(g.sizeBytes ?? 0)}</span>
+      <span className="numeric w-[72px] shrink-0 text-right text-[13px] text-foreground"><Figure>{formatBytes(g.sizeBytes ?? 0)}</Figure></span>
       <span className="flex shrink-0 items-center">
         <MoveGameIconButton gameId={g.gameId} folderMissing={false} />
         <UninstallIconButton gameId={g.gameId} />
@@ -145,7 +146,7 @@ function SaveLine({ cloud }: { cloud: CloudGame | "none" | null }) {
 function Cover({ path }: { path: string | null }) {
   const src = assetUrl(path);
   return (
-    <span className="grid h-[42px] w-7 shrink-0 place-items-center overflow-hidden rounded-[5px] border border-hairline bg-elevated">
+    <span className="grid h-[42px] w-7 shrink-0 place-items-center overflow-hidden rounded-sm border border-hairline bg-elevated">
       {src ? (
         <img src={src} alt="" width={28} height={42} loading="lazy" className="size-full object-cover" />
       ) : (

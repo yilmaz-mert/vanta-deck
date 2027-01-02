@@ -6,6 +6,7 @@ import { formatSize, useTorrents } from "@/app/torrents";
 import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { getT, useT } from "@/i18n";
 import { formatPercent } from "@/lib/format";
 import { revealSoon } from "@/lib/reveal";
@@ -39,7 +40,7 @@ export function Box({ checked, onChange, label, hint, size, disabled = false }: 
         {label}
         {hint !== undefined ? <span className="block text-[12px] text-muted-foreground">{hint}</span> : null}
       </span>
-      {size !== undefined ? <span className="numeric mt-px shrink-0 text-[12px] leading-relaxed text-muted-foreground">{size}</span> : null}
+      {size !== undefined ? <span className="numeric mt-px shrink-0 text-[12px] leading-relaxed text-muted-foreground"><Figure>{size}</Figure></span> : null}
     </label>
   );
 }

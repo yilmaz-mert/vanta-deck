@@ -21,7 +21,7 @@ export function Strip({
     <div
       role={tone === "info" || tone === "offer" ? "status" : "alert"}
       className={cn(
-        "relative flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[14px] border px-4 py-3 text-[13px] leading-relaxed text-foreground",
+        "relative flex flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[10px] border px-4 py-3 text-[13px] leading-relaxed text-foreground",
         tone === "warning" ? "border-warning/40" : tone === "error" ? "border-destructive/40" : "border-hairline",
       )}
     >

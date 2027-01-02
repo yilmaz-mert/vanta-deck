@@ -284,7 +284,7 @@ function RuleRow({ rule }: { rule: AutomationRule }) {
                 </Button>
               </>
             ) : (
-              <Button size="icon" variant="ghost" aria-label={a.deleteRule(name)} title={a.delete} onClick={() => setConfirm(true)}>
+              <Button size="icon" variant="quietDanger" aria-label={a.deleteRule(name)} title={a.delete} onClick={() => setConfirm(true)}>
                 <Trash2 aria-hidden />
               </Button>
             )}
@@ -304,9 +304,9 @@ function DryRunNote({ dry, onClose }: { dry: DryRun; onClose: () => void }) {
       <p className="flex items-center gap-2 text-[12px] font-medium text-foreground">
         <FlaskConical className="size-3.5 text-brand" aria-hidden />
         {a.dryTitle(dry.ok)}
-        <button type="button" aria-label={a.closeDry} onClick={onClose} className="ml-auto grid size-5 place-items-center rounded text-faint hover:text-foreground">
+        <Button size="icon" variant="ghost" aria-label={a.closeDry} title={a.closeDry} onClick={onClose} className="-my-1.5 ml-auto size-7">
           <X className="size-3.5" aria-hidden />
-        </button>
+        </Button>
       </p>
       <ul className="mt-1.5 flex flex-col gap-1">
         {dry.lines.map((l, i) => (

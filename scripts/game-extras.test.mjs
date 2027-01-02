@@ -63,8 +63,8 @@ test("the viewer wraps around", () => {
 
 test("refused arguments and notes are worded in both languages", () => {
   const refusal = (code, params = {}) => readErrorCode({ kind: "invalidInput", message: "x", code, params });
-  assert.equal(describeError("x", refusal("launchArgs.unclosedQuote"), tr), "Başlatma argümanlarında kapanmamış tırnak var");
-  assert.equal(describeError("x", refusal("launchArgs.unclosedQuote"), en), "A quote in the launch arguments is never closed");
+  assert.equal(describeError("x", refusal("launchArgs.unclosedQuote"), tr), "Başlatma seçeneklerinde kapanmamış tırnak var");
+  assert.equal(describeError("x", refusal("launchArgs.unclosedQuote"), en), "A quote in the launch options is never closed");
   for (const m of [tr, en]) {
     assert.notEqual(describeError("x", refusal("launchArgs.control"), m), "x");
     assert.match(describeError("x", refusal("launchArgs.tooLong", { max: 2000 }), m), /2000/);

@@ -44,8 +44,8 @@ export function TitleBar() {
         onClick={() => setPaletteOpen(true)}
         aria-label={t.openPalette}
         className={cn(
-          "group flex h-8 w-[clamp(260px,34vw,440px)] items-center gap-2.5 rounded-lg border border-hairline bg-surface px-3",
-          "text-[13px] text-faint transition-colors duration-150 hover:border-hairline-strong hover:bg-elevated hover:text-muted-foreground",
+          "group flex h-8 w-[clamp(260px,34vw,440px)] items-center gap-2.5 rounded-lg border border-hairline-strong bg-segment px-3",
+          "text-[13px] text-faint transition-colors duration-150 hover:border-input hover:bg-field hover:text-muted-foreground",
           "outline-none focus-visible:ring-2 focus-visible:ring-ring",
         )}
       >
@@ -89,8 +89,8 @@ function WindowButton({ label, onClick, children }: { label: string; onClick: ()
       }}
       className={cn(
         "grid h-full w-[46px] place-items-center text-muted-foreground transition-colors duration-150",
-        "hover:bg-elevated hover:text-foreground",
-        "outline-none focus-visible:bg-elevated focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+        "hover:bg-control-hover hover:text-foreground",
+        "outline-none focus-visible:bg-control-hover focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
       )}
     >
       {children}

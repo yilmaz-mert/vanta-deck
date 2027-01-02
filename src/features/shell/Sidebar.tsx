@@ -9,6 +9,7 @@ import { formatPercent, formatSpeed } from "@/lib/format";
 import { RADIUS } from "@/lib/radius";
 import { isInstalling, type ShownWork, shownWork } from "@/lib/torrent-summary";
 import { useUiStore } from "@/app/ui-store";
+import { Figure } from "@/components/ui/figure";
 import { Drawn } from "@/components/ui/progress-bar";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
@@ -99,7 +100,7 @@ export function Sidebar() {
             aria-label={collapsed ? t.expandSidebar : t.collapseSidebar}
             aria-expanded={!collapsed}
             title={collapsed ? t.expandSidebar : t.collapseSidebar}
-            className="absolute top-0 right-[3px] grid size-8 place-items-center rounded-lg text-faint transition-colors duration-150 hover:bg-elevated hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute top-0 right-[3px] grid size-8 place-items-center rounded-lg text-faint transition-colors duration-150 hover:bg-control-hover hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {collapsed ? <PanelLeftOpen className="size-4" aria-hidden /> : <PanelLeftClose className="size-4" aria-hidden />}
           </button>
@@ -294,7 +295,7 @@ function WorkShare({ work }: { work: ShownWork }) {
   return (
     <span className="numeric ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-foreground">
       <Icon className={cn("size-3.5", toneOf(work))} aria-hidden />
-      {work.ratio === null ? null : <span className="min-w-[5ch] text-right">{formatPercent(work.ratio)}</span>}
+      {work.ratio === null ? null : <span className="min-w-[5ch] text-right"><Figure>{formatPercent(work.ratio)}</Figure></span>}
     </span>
   );
 }

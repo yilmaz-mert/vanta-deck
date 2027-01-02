@@ -5,6 +5,7 @@ import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Panel } from "@/components/ui/panel";
+import { PICKED_PILL } from "@/components/ui/segmented";
 import { SlidePill } from "@/components/ui/slide-pill";
 import { useT } from "@/i18n";
 import { nested, RADIUS } from "@/lib/radius";
@@ -12,9 +13,9 @@ import type { HardwareState } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
 import { profileName } from "./fan-text";
 import { boost, calibrate, canUndo, resetProfile, setProfile, startHardware, stopHardware, undoFan, useHardwarePage, useLive } from "./hardware-store";
-import { BOARD, canPickAgain, FAN_PROFILES, profileOf, situationOf } from "./hardware-view";
+import { BOARD, canPickAgain, FAN_PROFILES, profileOf, situationOf, strips } from "./hardware-view";
 
-/** The border (1) and padding (3) of the profile group lie around the pill. */
+/** The padding of the profile group lies around the pill. */
 const PILL_RADIUS = nested(RADIUS.lg, 4);
 
 /**
@@ -102,14 +103,14 @@ function ProfilePicker({ state, label }: { state: HardwareState; label: string }
             if (chosen === id && canPickAgain(state)) setProfile(id);
           }}
         />
-        {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className={running ? "bg-brand-strong" : "border border-hairline-strong bg-elevated"} /> : null}
+        {chosen === id ? <SlidePill group={name} value={chosen} radius={PILL_RADIUS} className={running ? PICKED_PILL : "border border-hairline-strong bg-elevated"} /> : null}
         <span className="relative z-10">{profileName(m, profile, id)}</span>
         {changed ? <span className="sr-only">, {m.hardware.changed}</span> : null}
       </label>
     );
   };
   return (
-    <div role="radiogroup" aria-label={label} className="isolate flex h-9 shrink-0 items-center gap-0.5 rounded-lg border border-hairline bg-canvas p-[3px]">
+    <div role="radiogroup" aria-label={label} className="isolate flex h-9 shrink-0 items-center gap-0.5 rounded-lg bg-segment p-1">
       {option(BOARD)}
       <span aria-hidden className="mx-1 h-4 w-px bg-hairline-strong" />
       {FAN_PROFILES.filter((id) => id !== BOARD).map(option)}
@@ -189,7 +190,8 @@ function ServiceButtons({ state }: { state: HardwareState }) {
         busy={working}
         icon={running ? <Square aria-hidden /> : <Play aria-hidden />}
         size="sm"
-        variant={running ? "secondary" : "primary"}
+        // A strip that offers an update has the page's one filled button.
+        variant={running || strips(state).includes("update") ? "secondary" : "primary"}
         className="w-9 px-0 @[820px]:w-auto @[820px]:min-w-[96px] @[820px]:px-3"
         disabled={busy !== null}
         aria-label={running ? t.stop : t.start}

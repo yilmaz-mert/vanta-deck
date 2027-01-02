@@ -91,6 +91,19 @@ function shareOf(rows: readonly TorrentRow[]): number | null {
   return total > 0 ? Math.min(1, known.reduce((sum, r) => sum + r.progressBytes, 0) / total) : null;
 }
 
+/** What the total card counts: the running ones as the sidebar does; while none runs, those that wait to go on. A check counts what it has read, not what is here: nobody knows until it is done. */
+export function totalShare(rows: readonly TorrentRow[]): number | null {
+  const downloading = rows.filter((r) => r.status === "downloading");
+  if (downloading.length === 0 && rows.some((r) => r.status === "checking")) return null;
+  return shareOf(downloading.length > 0 ? downloading : rows.filter((r) => r.status === "paused" || r.status === "error"));
+}
+
+/** Seconds until the last of the running downloads is here; `null` when nobody can tell for one of them. */
+export function longestLeft(rows: readonly Pick<TorrentRow, "status" | "etaSecs">[]): number | null {
+  const running = rows.filter((r) => r.status === "downloading" || r.status === "checking");
+  return running.reduce<number | null>((most, { etaSecs }) => (most === null || etaSecs === null ? null : Math.max(most, etaSecs)), running.length > 0 ? 0 : null);
+}
+
 /**
  * The one piece of work to show where there is room for one, by the taskbar
  * button's rule (`torrent/taskbar.rs`): an install before the downloads, files

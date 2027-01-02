@@ -8,6 +8,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { ColophonGroup, ColophonLine } from "@/components/ui/colophon";
 import { Dialog, DialogBody, DialogContent } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { Input } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -230,7 +231,7 @@ function SummaryPanel({
                 text={t.game.lastBackup}
                 values={{
                   ago: <span className="tabular-nums text-foreground">{formatAgo(latest.createdAt)}</span>,
-                  size: <span className="numeric">{formatBytes(latest.sizeBytes)}</span>,
+                  size: <span className="numeric"><Figure>{formatBytes(latest.sizeBytes)}</Figure></span>,
                 }}
               />
             ) : (
@@ -383,7 +384,7 @@ function SaveLines({
                 {snapshots.map((s, i) => (
                   <li key={s.id} className="flex items-center gap-3">
                     <span className={cn("w-[136px] shrink-0 truncate tabular-nums", i > 0 && "text-muted-foreground")}>{formatDateTime(s.createdAt)}</span>
-                    <span className="numeric w-[72px] shrink-0 text-right text-[12px]">{formatBytes(s.sizeBytes)}</span>
+                    <span className="numeric w-[72px] shrink-0 text-right text-[12px]"><Figure>{formatBytes(s.sizeBytes)}</Figure></span>
                     <span className="min-w-0 flex-1 truncate pl-3 text-[12px] text-faint tabular-nums">{g.files(s.fileCount)}</span>
                     <Button
                       size="sm"

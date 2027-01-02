@@ -10,6 +10,7 @@ import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { Select } from "@/components/ui/select";
 import { getLocale, useT } from "@/i18n";
 import { type CompletedDownload, errorMessage, type InstallEngine, type InstallPriority, ipc, type ProbeReport, type SetupInfo, type VerifyReport } from "@/lib/tauri";
@@ -294,7 +295,7 @@ function SetupChoice({ setups, chosen, onChoose }: { setups: readonly SetupInfo[
             <span className="numeric min-w-0 flex-1 truncate text-foreground" title={s.relativePath}>
               {s.relativePath}
             </span>
-            <span className="numeric shrink-0 text-[12px] text-muted-foreground">{formatSize(s.bytes)}</span>
+            <span className="numeric shrink-0 text-[12px] text-muted-foreground"><Figure>{formatSize(s.bytes)}</Figure></span>
           </label>
         ))}
       </div>

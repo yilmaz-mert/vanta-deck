@@ -14,6 +14,7 @@ import { CoverPlate, GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -190,7 +191,7 @@ function Stage({ onFind }: { onFind: () => void }) {
         <dl className="flex flex-wrap gap-x-8 gap-y-2">
           <div>
             <dt className="text-[12px] text-faint">{h.totalTime}</dt>
-            <dd className={cn("mt-0.5 text-[13px] text-foreground", playtime && "numeric")}>{playtime ?? h.notPlayed}</dd>
+            <dd className={cn("mt-0.5 text-[13px] text-foreground", playtime && "numeric")}>{playtime ? <Figure>{playtime}</Figure> : h.notPlayed}</dd>
           </div>
           <div className="min-w-0">
             <dt className="text-[12px] text-faint">{t.cloud.title}</dt>
@@ -253,7 +254,7 @@ function CoverShelf() {
           aside={
             <span className="flex min-w-0 items-center gap-3">
               <span className={cn("truncate text-[12px] text-faint tabular-nums", loading && "invisible")}>
-                <Rich text={r.count(formatCount(games.length), total === null ? null : "{size}")} values={{ size: total === null ? null : <span className="numeric">{formatBytes(total)}</span> }} />
+                <Rich text={r.count(formatCount(games.length), total === null ? null : "{size}")} values={{ size: total === null ? null : <span className="numeric"><Figure>{formatBytes(total)}</Figure></span> }} />
               </span>
               <Button variant="ghost" size="sm" onClick={() => navigate("library")}>
                 {r.library}
@@ -393,7 +394,7 @@ interface QuietProps {
 function Measured({ text, value, warn = false }: { text: string; value: string; warn?: boolean }) {
   return (
     <span className="text-[13px] font-normal tracking-normal text-muted-foreground">
-      <Rich text={text} values={{ value: <span className={cn("numeric mr-0.5 text-[20px] font-semibold tracking-[-0.02em]", warn ? "text-warning" : "text-foreground")}>{value}</span> }} />
+      <Rich text={text} values={{ value: <span className={cn("numeric mr-0.5 text-[20px] font-semibold tracking-[-0.02em]", warn ? "text-warning" : "text-foreground")}><Figure unit={12}>{value}</Figure></span> }} />
     </span>
   );
 }
@@ -532,7 +533,7 @@ function repackDetails(item: CatalogItem): ReactNode {
   if (size === null) return age ?? item.sourceName;
   return (
     <>
-      <span className="numeric">{size}</span>
+      <span className="numeric"><Figure>{size}</Figure></span>
       {age === null ? null : (
         <>
           <Dot />

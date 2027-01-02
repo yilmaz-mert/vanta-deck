@@ -5,6 +5,7 @@ import { formatBytes } from "@/app/library";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -107,7 +108,7 @@ function ArchiveRow({
                 text={t.page.filesSize(archive.localFiles)}
                 values={{
                   files: <span className="tabular-nums">{archive.localFiles}</span>,
-                  size: <span className="numeric">{formatBytes(archive.localBytes)}</span>,
+                  size: <span className="numeric"><Figure>{formatBytes(archive.localBytes)}</Figure></span>,
                 }}
               />
             ) : (
@@ -190,7 +191,7 @@ function Versions({
       {snapshots.map((s) => (
         <li key={s.id} className="flex items-center gap-3 text-[12px] text-muted-foreground">
           <span className="tabular-nums text-foreground">{formatDateTime(s.createdAt)}</span>
-          <span className="numeric">{formatBytes(s.sizeBytes)}</span>
+          <span className="numeric"><Figure>{formatBytes(s.sizeBytes)}</Figure></span>
           <span className="tabular-nums flex-1 text-faint">{formatAgo(s.createdAt)}</span>
           <Button
             size="sm"
@@ -218,7 +219,7 @@ function Versions({
         <li className="flex justify-end pt-1">
           <Button
             size="sm"
-            variant="ghost"
+            variant="quietDanger"
             disabled={disabled}
             title={t.page.deleteTitle}
             onClick={() =>

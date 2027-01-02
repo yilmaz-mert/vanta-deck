@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { DUR, EASE_OUT } from "@/lib/motion";
+import { Figure } from "./figure";
 
 type NoticeTone = "success" | "error" | "info";
 
@@ -68,7 +69,7 @@ export function NoticeStack({
                   <p className="mt-0.5 text-[12px] leading-relaxed break-words text-muted-foreground">
                     {notice.message}
                     {notice.message && notice.aside ? " · " : null}
-                    {notice.aside ? <span className="numeric">{notice.aside}</span> : null}
+                    {notice.aside ? <span className="numeric"><Figure>{notice.aside}</Figure></span> : null}
                   </p>
                 ) : null}
                 {notice.lines?.length ? (

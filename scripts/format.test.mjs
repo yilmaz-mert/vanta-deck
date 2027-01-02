@@ -245,12 +245,17 @@ test("the peak of each direction is found on its own", () => {
   assert.deepEqual(peaks([]), { down: 0, up: 0 });
 });
 
-test("the vertical scale rounds up to 1, 2, 5 or 10 times a power of ten", () => {
+test("the vertical scale is a round number in the unit it is written in", () => {
   assert.equal(niceMax(0), 128 * 1024, "never below 128 KB/s");
   assert.equal(niceMax(Number.NaN), 128 * 1024);
-  assert.equal(niceMax(3_000_000), 5_000_000);
-  assert.equal(niceMax(5_000_000), 5_000_000);
-  assert.equal(niceMax(5_000_001), 10_000_000);
+  const [kb, mb] = [1024, 1024 ** 2];
+  assert.equal(niceMax(129 * kb), 200 * kb);
+  assert.equal(niceMax(501 * kb), mb);
+  assert.equal(niceMax(3_000_000), 5 * mb);
+  assert.equal(niceMax(5 * mb), 5 * mb);
+  assert.equal(niceMax(5 * mb + 1), 10 * mb);
+  assert.equal(niceMax(600 * mb), 1024 * mb);
+  assert.equal(formatSpeed(niceMax(13.4 * mb)), "20,0 MB/sn");
 });
 
 test("a short series fills the 60 s axis from the left edge", () => {
@@ -268,6 +273,12 @@ test("speeds read B/sn, KB/sn, MB/sn", () => {
   assert.equal(formatSpeed(512), "512 B/sn");
   assert.equal(formatSpeed(640 * 1024), "640 KB/sn");
   assert.equal(formatSpeed(1.2 * 1024 ** 2), "1,2 MB/sn");
+  // Never four digits, so that it keeps its room; a size still counts to 1023.
+  assert.equal(formatSpeed(999 * 1024), "999 KB/sn");
+  assert.equal(formatSpeed(1013 * 1024), "1,0 MB/sn");
+  assert.equal(formatSpeed(999.96 * 1024 ** 2), "1,0 GB/sn");
+  assert.equal(formatSpeed(1000), "1 KB/sn");
+  assert.equal(formatBytes(1013 * 1024), "1013 KB");
   assert.equal(formatSpeed(Number.NaN), "0 B/sn");
   assert.doesNotMatch(formatSpeed(5 * 1024), /\/s\b/);
 });

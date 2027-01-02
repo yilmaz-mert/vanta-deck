@@ -1,6 +1,7 @@
 import { FolderOpen, ListX, type LucideIcon, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { Figure } from "./figure";
 import { Button } from "./button";
 
 /**
@@ -59,7 +60,7 @@ export function DeleteRow({ icon: Icon, mark, title, note, path, size, checked, 
           ) : null}
         </span>
         {size !== undefined ? (
-          <span className={cn("numeric shrink-0 text-right text-[13px] transition-colors duration-150", ticks && !checked ? "text-faint" : "text-foreground")}>{size}</span>
+          <span className={cn("numeric shrink-0 text-right text-[13px] transition-colors duration-150", ticks && !checked ? "text-faint" : "text-foreground")}>{typeof size === "string" ? <Figure>{size}</Figure> : size}</span>
         ) : null}
       </Box>
       {open ? (

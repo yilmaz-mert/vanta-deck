@@ -4,7 +4,7 @@
  * slides only when it is a number. `scripts/radius.test.mjs` compares the two.
  * No Tauri/React import.
  */
-export const RADIUS = { sm: 8, md: 10, lg: 12, xl: 16 } as const;
+export const RADIUS = { sm: 4, md: 6, lg: 8, xl: 12 } as const;
 
 /** Below this a corner looks cut off rather than round. */
 const SMALLEST = 3;

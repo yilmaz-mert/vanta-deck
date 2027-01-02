@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** 01-A surface: card colour, a 1 px `card-border` and the top inner light (`card-edge`). No glow. For cards that are not a `<section>`, such as list items. */
-export const CARD = "card-edge rounded-[14px] border border-card-border bg-surface";
+export const CARD = "card-edge rounded-[10px] border border-card-border bg-surface";
 
 export function Panel({ className, ...props }: ComponentProps<"section">) {
   return (

@@ -5,6 +5,7 @@ import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { getT, useT } from "@/i18n";
@@ -423,8 +424,7 @@ function EmptyScan({
           <FolderSearch aria-hidden />
           {s.otherFolder}
         </Button>
-        {/* As wide with a border as without one: ticking a row moves nothing. */}
-        <Button variant={chosen ? "secondary" : "primary"} className={chosen ? undefined : "border border-transparent"} disabled={locked} onClick={onAddSingle}>
+        <Button variant={chosen ? "secondary" : "primary"} disabled={locked} onClick={onAddSingle}>
           <FilePlus2 aria-hidden />
           {s.addSingle}
         </Button>
@@ -506,7 +506,7 @@ function ScanRow({
         )}
         {chosen ? (
           <p className="numeric mt-1 truncate text-[11px] text-faint" title={chosen.path}>
-            {chosen.relative} · {formatBytes(chosen.sizeBytes)}
+            {chosen.relative} · <Figure>{formatBytes(chosen.sizeBytes)}</Figure>
           </p>
         ) : null}
       </div>

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogClose, DialogContent, DialogFooter } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -133,7 +134,7 @@ function StatusPanel({ state }: { state: DpiState }) {
               {t.stop}
             </BusyButton>
           ) : (
-            <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} size="sm" variant="primary" className="min-w-[96px]" disabled={busy !== null} onClick={() => void startDpi()}>
+            <BusyButton busy={busy === "start"} icon={<Play aria-hidden />} size="sm" variant={strips(state).includes("update") ? "secondary" : "primary"} className="min-w-[96px]" disabled={busy !== null} onClick={() => void startDpi()}>
               {t.start}
             </BusyButton>
           )}
@@ -199,7 +200,7 @@ function DismissResult() {
 function AccessValue({ result }: { result: DpiAccessResult | null }) {
   const m = useT();
   if (result === null) return <span className="text-faint">—</span>;
-  if (result.latencyMs !== null) return <span className="numeric text-foreground">{result.latencyMs} ms</span>;
+  if (result.latencyMs !== null) return <span className="numeric text-foreground"><Figure>{`${result.latencyMs} ms`}</Figure></span>;
   return (
     <span className="text-destructive" title={result.error ? describeError(m.network.dpi.test.closed, result.error, m) : undefined}>
       {m.network.dpi.test.closed}
@@ -243,7 +244,7 @@ function SearchResult({ state }: { state: DpiState }) {
       <div className="mt-3 flex flex-wrap items-center gap-3 text-[13px] text-foreground">
         <p>{found.kind === "none" ? t.search.none : found.kind === "stay" ? t.search.stay : t.search.better(t.profiles[found.to].name)}</p>
         {found.kind === "change" ? (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void changeSettings({ profile: found.to })}>
+          <Button size="sm" disabled={busy} onClick={() => void changeSettings({ profile: found.to })}>
             {t.search.use}
           </Button>
         ) : null}
@@ -310,7 +311,7 @@ function SettingsPanel({ settings, activeProfile }: { settings: DpiSettings; act
               <label
                 key={id}
                 className={cn(
-                  "flex min-w-0 flex-col rounded-[12px] border px-3.5 py-3 transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
+                  "flex min-w-0 flex-col rounded-lg border px-3.5 py-3 transition-colors duration-150 has-focus-visible:ring-2 has-focus-visible:ring-ring",
                   busy ? "cursor-not-allowed" : "cursor-pointer",
                   settings.profile === id ? "border-brand" : "border-hairline hover:border-hairline-strong",
                 )}
@@ -357,10 +358,14 @@ function ConflictDialog({ others }: { others: readonly string[] }) {
           <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{t.advice}</p>
         </DialogBody>
         <DialogFooter className="justify-end">
+          <Button variant="ghost" onClick={() => void startDpi(true)}>
+            {t.startAnyway}
+          </Button>
           <DialogClose asChild>
-            <Button variant="primary">{m.common.cancel}</Button>
+            <Button variant="primary" autoFocus>
+              {m.common.cancel}
+            </Button>
           </DialogClose>
-          <Button onClick={() => void startDpi(true)}>{t.startAnyway}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

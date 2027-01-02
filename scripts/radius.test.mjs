@@ -16,7 +16,7 @@ test("the px corners are those of the classes", () => {
 });
 
 test("a corner inside another shares its centre, and stays a corner", () => {
-  assert.equal(nested(RADIUS.lg, 3), 9);
+  assert.equal(nested(RADIUS.lg, 2), 6);
   assert.equal(nested(RADIUS.lg, 4), RADIUS.sm);
   assert.equal(nested(RADIUS.lg, 0), RADIUS.lg);
   assert.equal(nested(7, 6), 3);
@@ -25,6 +25,6 @@ test("a corner inside another shares its centre, and stays a corner", () => {
 // Their labels carry the hover and focus shape as a class, which Tailwind has to find as text.
 test("a pill and the label it fills have the same corner", () => {
   const read = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
-  assert.match(read("components/ui/segmented.tsx"), /nested\(RADIUS\.lg, 3\)[^]*"relative rounded-\[9px\] /);
+  assert.match(read("components/ui/segmented.tsx"), /nested\(RADIUS\.lg, 2\)[^]*"relative rounded-md /);
   assert.match(read("features/hardware/TopBar.tsx"), /nested\(RADIUS\.lg, 4\)[^]*h-7 cursor-pointer items-center rounded-sm /);
 });

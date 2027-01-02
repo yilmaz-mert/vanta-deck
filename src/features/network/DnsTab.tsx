@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Figure } from "@/components/ui/figure";
 import { Field, Input } from "@/components/ui/input";
 import { Panel } from "@/components/ui/panel";
 import { Select } from "@/components/ui/select";
@@ -185,7 +186,7 @@ function Providers({ dns, adapter }: { dns: DnsState; adapter: DnsAdapter }) {
       </div>
 
       {warning !== null ? (
-        <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-[14px] border border-warning/40 px-4 py-3 text-[13px] leading-relaxed text-foreground">
+        <p role="alert" className="mt-4 flex items-start gap-2.5 rounded-[10px] border border-warning/40 px-4 py-3 text-[13px] leading-relaxed text-foreground">
           <TriangleAlert className="mt-[3px] size-4 shrink-0 text-warning" aria-hidden />
           {t.warnings[warning]}
         </p>
@@ -213,7 +214,7 @@ function ProviderCard({
   return (
     <label
       className={cn(
-        "card-edge flex min-w-0 flex-col rounded-[14px] border bg-surface px-4 py-3.5 transition-colors duration-150",
+        "card-edge flex min-w-0 flex-col rounded-[10px] border bg-surface px-4 py-3.5 transition-colors duration-150",
         "has-focus-visible:ring-2 has-focus-visible:ring-ring",
         disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
         checked ? "border-brand" : "border-card-border hover:border-hairline-strong",
@@ -247,7 +248,7 @@ function Latency({ id }: { id: DnsProfileId }) {
         <Badge tone="strong" size="sm">{t.fastest}</Badge>
       ) : null}
       <span className="numeric text-[13px] text-foreground" aria-label={t.latency(probe.ms)}>
-        {probe.ms} ms
+        <Figure>{`${probe.ms} ms`}</Figure>
       </span>
     </span>
   );

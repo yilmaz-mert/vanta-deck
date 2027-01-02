@@ -14,16 +14,16 @@ export function FilmFoot({ item }: { item: CompletedDownload }) {
   const { list } = useEpisodes(download, { fresh: item });
   // The button stands there before that is read: Rust knows best which one is next.
   const foot = list === null ? null : cardFoot(list, m);
+  const listLabel = foot?.series ? m.player.episodes : m.player.videos;
   return (
     <CardFoot
-      icon={foot?.warning ? <CircleAlert aria-hidden /> : <Film className="text-brand" aria-hidden />}
+      icon={foot?.warning ? <CircleAlert aria-hidden /> : <Film className="text-faint" aria-hidden />}
       warning={foot?.warning ?? false}
       actions={
         <>
           {foot?.asList ? (
-            <Button size="sm" variant="ghost" onClick={() => openVideos({ download, name: item.name })}>
+            <Button size="icon" variant="ghost" aria-label={listLabel} title={listLabel} onClick={() => openVideos({ download, name: item.name })}>
               <VideosIcon />
-              {foot.series ? m.player.episodes : m.player.videos}
             </Button>
           ) : null}
           {foot?.warning ? null : <WatchButton download={download} id={null} goesOn={foot?.goesOn ?? false} />}

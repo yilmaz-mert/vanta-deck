@@ -99,10 +99,10 @@ function launch(id: string, from: HTMLElement, picture: HTMLElement, to: "page" 
   place(ghost, start);
   // The page's cover has a shadow, the card has none: it arrives (or leaves) by opacity alone.
   const shadow = document.createElement("div");
-  shadow.className = "absolute inset-0 rounded-[12px] shadow-2xl shadow-black/60";
+  shadow.className = "absolute inset-0 rounded-[8px] shadow-2xl shadow-black/60";
   shadow.style.opacity = to === "page" ? "0" : "1";
   const frame = document.createElement("div");
-  frame.className = "absolute inset-0 overflow-hidden rounded-[12px] border border-transparent bg-elevated";
+  frame.className = "absolute inset-0 overflow-hidden rounded-[8px] border border-transparent bg-elevated";
   const copy = picture.cloneNode(true);
   if (copy instanceof HTMLElement) {
     copy.style.cssText = "position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:0;box-shadow:none;opacity:1";
@@ -259,7 +259,7 @@ function borderOf(el: HTMLElement): string {
 /** A border alone, laid over the ghost's frame. */
 function edge(color: string): HTMLElement {
   const el = document.createElement("div");
-  el.className = "pointer-events-none absolute inset-0 rounded-[12px] border";
+  el.className = "pointer-events-none absolute inset-0 rounded-[8px] border";
   el.style.borderColor = color;
   return el;
 }

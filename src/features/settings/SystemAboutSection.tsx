@@ -5,6 +5,7 @@ import { notify } from "@/app/notices";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { PathActions } from "@/components/ui/path-actions";
 import { dateFormat, type Messages, useT } from "@/i18n";
@@ -114,7 +115,7 @@ export function DiagnosticsSection() {
             </p>
           </div>
           <span className="tabular-nums shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">
-            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: <span className="numeric">{formatBytes(report.logBytes)}</span> }} /> : failed ? d.loadFailed : "…"}
+            {report ? <Rich text={d.files(report.logFiles)} values={{ count: report.logFiles, size: <span className="numeric"><Figure>{formatBytes(report.logBytes)}</Figure></span> }} /> : failed ? d.loadFailed : "…"}
           </span>
           <Button size="icon" variant="ghost" className="size-7" aria-label={d.openFolder} title={d.openFolder} onClick={openLogDir}>
             <FolderOpen aria-hidden />
@@ -128,7 +129,7 @@ export function DiagnosticsSection() {
 /** The text as it will be copied; the masks stay visible as such. */
 function LogPreview({ lines }: { lines: string[] | null }) {
   return (
-    <pre className="numeric mt-3 max-h-[220px] overflow-auto overscroll-contain rounded-[10px] border border-hairline bg-canvas px-3 py-2.5 text-[11px] leading-[1.65] text-muted-foreground select-text">
+    <pre className="numeric mt-3 max-h-[220px] overflow-auto overscroll-contain rounded-md border border-hairline bg-canvas px-3 py-2.5 text-[11px] leading-[1.65] text-muted-foreground select-text">
       {lines === null
         ? "…"
         : lines.map((line, i) => (

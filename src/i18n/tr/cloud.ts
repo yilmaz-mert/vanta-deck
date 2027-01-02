@@ -197,7 +197,7 @@ export const cloud = {
     steps: [
       {
         title: "Bir Google Cloud projesi aç",
-        detail: "console.cloud.google.com adresinde yeni bir proje oluştur ve APIs & Services → Library'den Google Drive API'yi etkinleştir.",
+        detail: "console.cloud.google.com adresinde yeni bir proje oluştur ve APIs & Services > Library'den Google Drive API'yi etkinleştir.",
       },
       {
         title: "OAuth izin ekranını ayarla",
@@ -206,7 +206,7 @@ export const cloud = {
       },
       {
         title: "Masaüstü istemcisi oluştur",
-        detail: "Credentials → Create credentials → OAuth client ID → Application type: Desktop app. Yönlendirme adresi girmen gerekmez.",
+        detail: "Credentials > Create credentials > OAuth client ID > Application type: Desktop app. Yönlendirme adresi girmen gerekmez.",
       },
       {
         title: "Bilgileri buraya yapıştır",

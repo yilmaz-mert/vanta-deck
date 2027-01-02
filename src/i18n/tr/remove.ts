@@ -165,14 +165,14 @@ export const remove = {
     doneNote: "Dosyaları yerinde duruyor.",
     failed: "Listeden çıkarılamadı",
   },
-  /** Edit → "Bu bir oyun değil": the only way that forgets everything. */
+  /** Edit > "Bu bir oyun değil": the only way that forgets everything. */
   notGame: {
     open: "Bu bir oyun değil…",
     title: "Bu bir oyun değil mi?",
     text: (title: string) => `${title} listeden çıkar, sonraki taramalarda da gösterilmez.`,
     files: "Dosyaları yerinde kalır",
     hours: "Oynama süresi ve notları kalıcı olarak silinir",
-    undo: "Taramada yine görünsün istersen Ayarlar → Kütüphane'den geri al",
+    undo: "Taramada yine görünsün istersen Ayarlar > Kütüphane'den geri al",
     yes: "Evet, listeden çıkar",
   },
   setupDialog: {

@@ -9,6 +9,11 @@ const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 /** `0 B`, `512 B`, `3 KB`, `12,4 MB`, `1,5 GB`, `2,16 TB`. Zero (or junk) is `0 B`, never `1 KB`. */
 export function formatBytes(bytes: number): string {
+  return written(bytes, 1024);
+}
+
+/** In the largest unit that leaves fewer than `most` of it. */
+function written(bytes: number, most: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   let unit = 0;
   let value = bytes;
@@ -19,10 +24,9 @@ export function formatBytes(bytes: number): string {
   // A tenth of a terabyte is a whole game: two decimals there.
   const digits = () => (unit === 4 ? 2 : unit >= 2 ? 1 : 0);
   // Rounding must not print `1024 KB` / `1024,0 MB`: that is the next unit's `1`.
-  if (unit < UNITS.length - 1 && Number(value.toFixed(digits())) >= 1024) {
+  if (unit < UNITS.length - 1 && Number(value.toFixed(digits())) >= most) {
     value = 1;
     unit += 1;
-    return `${formatDecimal(value, Math.max(1, digits()))} ${UNITS[unit]}`;
   }
   return `${formatDecimal(value, digits())} ${UNITS[unit]}`;
 }
@@ -78,9 +82,9 @@ export function formatSize(bytes: number): string {
 /** A size inside a sentence: `914 GB`, not `914,0 GB`; `13,5 GB` stays. */
 export const plainSize = (bytes: number): string => formatSize(bytes).replace(/[.,]0(?= )/, "");
 
-/** A transfer rate in the interface language: `640 KB/sn` (tr), `640 KB/s` (en). */
+/** A transfer rate in the interface language: `640 KB/sn` (tr), `640 KB/s` (en). Never four digits: `1013 KB` is `1,0 MB`. */
 export function formatSpeed(bytesPerSec: number): string {
-  return `${formatBytes(bytesPerSec)}/${getT().common.perSecond}`;
+  return `${written(bytesPerSec, 1000)}/${getT().common.perSecond}`;
 }
 
 /**

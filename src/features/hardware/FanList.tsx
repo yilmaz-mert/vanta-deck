@@ -35,7 +35,7 @@ function useFanGrid<T extends HTMLElement>(count: number) {
   return { ref, style };
 }
 /** Always as high as the others, whatever the fan does. */
-const CARD = "h-[108px] rounded-[12px] border bg-surface";
+const CARD = "h-[108px] rounded-lg border bg-surface";
 
 /**
  * The motherboard's sockets as equal cards: which fan, why it turns as it
@@ -163,7 +163,7 @@ const Card = memo(function Card({ fan, selected }: { fan: FanRow; selected: bool
         type="button"
         aria-current={selected}
         onClick={() => select(fan.id)}
-        className="flex h-full w-full cursor-pointer flex-col rounded-[11px] px-3.5 pt-3 pb-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-full w-full cursor-pointer flex-col rounded-[7px] px-3.5 pt-3 pb-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span className={cn("flex w-full items-baseline gap-2", !fan.auto && "pr-6")}>
           <span className="truncate text-[13px] font-medium text-foreground">{name}</span>

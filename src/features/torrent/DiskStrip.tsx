@@ -4,6 +4,7 @@ import { formatBytes } from "@/app/library";
 import { notify } from "@/app/notices";
 import { loadTorrentSettings, updateTorrentSettings, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { useT } from "@/i18n";
 import { dialogs, type Drive, errorMessage, ipc } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -74,7 +75,7 @@ export function DiskStrip({ aside }: { aside?: ReactNode }) {
               className={cn("tabular-nums shrink-0", low ? "text-warning" : "text-muted-foreground")}
               title={low ? `${formatBytes(drive.freeBytes)} ${t.disk.free}${t.disk.almostFull}` : undefined}
             >
-              <span className="numeric mr-0.5 font-medium text-foreground">{formatBytes(drive.freeBytes)}</span> {t.disk.free}
+              <span className="numeric mr-0.5 font-medium text-foreground"><Figure>{formatBytes(drive.freeBytes)}</Figure></span> {t.disk.free}
               {low ? <span className="@max-5xl:sr-only">{t.disk.almostFull}</span> : null}
             </span>
           ) : (

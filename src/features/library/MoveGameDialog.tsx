@@ -5,6 +5,7 @@ import { attemptDone, formatBytes } from "@/app/library";
 import { Fact, MoveProgress } from "@/components/game/MoveProgress";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { formatCount, getT, useT } from "@/i18n";
 import { STORE_NAME } from "@/lib/stores";
 import { dialogs, type Drive, type Game, type GameMoveReport, ipc } from "@/lib/tauri";
@@ -136,7 +137,7 @@ function PickView({
           {target !== null ? (
             <p className={cn("mt-3 flex flex-wrap items-baseline gap-x-2 border-t border-hairline pt-3 text-[12px]", needed !== null ? "text-warning" : "text-muted-foreground")}>
               <span>{m.free(drive ? drive.mount.slice(0, 2) : target.slice(0, 2))}</span>
-              <span className={cn("numeric", needed === null && "text-foreground")}>{drive ? formatBytes(drive.freeBytes) : <span className="font-sans">{m.freeUnknown}</span>}</span>
+              <span className={cn("numeric", needed === null && "text-foreground")}>{drive ? <Figure>{formatBytes(drive.freeBytes)}</Figure> : <span className="font-sans">{m.freeUnknown}</span>}</span>
               {needed !== null ? <span className="tabular-nums">{m.tight(formatBytes(needed))}</span> : null}
             </p>
           ) : null}

@@ -2,6 +2,7 @@ import { ArrowRight } from "lucide-react";
 import { useHardware, useLiveHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { Panel } from "@/components/ui/panel";
 import { useT } from "@/i18n";
 import { formatTemp } from "@/lib/format";
@@ -40,7 +41,7 @@ function Item({ term, value, numeric = false }: { term: string; value: string; n
   return (
     <div className="flex items-baseline gap-2.5">
       <dt className="text-[12px] text-faint">{term}</dt>
-      <dd className={numeric ? "numeric min-w-[6ch] text-[15px] font-medium text-foreground" : "text-[13px] font-medium text-foreground"}>{value}</dd>
+      <dd className={numeric ? "numeric min-w-[6ch] text-[15px] font-medium text-foreground" : "text-[13px] font-medium text-foreground"}>{numeric ? <Figure unit={11}>{value}</Figure> : value}</dd>
     </div>
   );
 }

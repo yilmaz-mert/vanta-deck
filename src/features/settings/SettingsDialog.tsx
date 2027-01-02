@@ -1,5 +1,5 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { EyeOff, Keyboard, PanelBottomOpen, Search, X } from "lucide-react";
+import { EyeOff, Keyboard, PanelBottomOpen, X } from "lucide-react";
 import { type ComponentProps, Fragment, type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { describeGlobalShortcut, PALETTE_GLOBAL_KEYS, useCoreStatus } from "@/app/core-status";
 import { type SettingsTab, useUiStore } from "@/app/ui-store";
@@ -7,7 +7,7 @@ import { useStartWithWindows } from "@/app/start-with-windows";
 import { lower, useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 import { staysForNotices } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/search-field";
 import { KeyCombo } from "@/components/ui/kbd";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { SlidePill } from "@/components/ui/slide-pill";
@@ -55,7 +55,7 @@ export function SettingsDialog() {
           onInteractOutside={staysForNotices}
           className={cn(
             "dialog-content fixed inset-x-0 top-11 bottom-0 z-50 m-auto flex h-[min(720px,calc(100vh-92px))] w-[min(1040px,calc(100vw-48px))] overflow-hidden portrait:h-[min(1080px,calc(100vh-140px))]",
-            "rounded-[16px] border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
+            "rounded-xl border border-card-border bg-canvas shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
           )}
         >
           <Frame />
@@ -148,20 +148,7 @@ function Menu({ tab, onGo }: { tab: SettingsTab; onGo: (tab: SettingsTab, settin
       <DialogPrimitive.Title className="flex h-14 shrink-0 items-center px-5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">
         {t.title}
       </DialogPrimitive.Title>
-      <div className="relative px-3">
-        <Search className="pointer-events-none absolute top-1/2 left-5.5 size-3.5 -translate-y-1/2 text-faint" aria-hidden />
-        <Input
-          type="search"
-          aria-label={t.search.label}
-          placeholder={t.search.label}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={onSearchKey}
-          spellCheck={false}
-          autoComplete="off"
-          className="h-8 pr-2 pl-8 text-[13px]"
-        />
-      </div>
+      <SearchField size="sm" className="mx-3" label={t.search.label} value={query} onChange={setQuery} onKeyDown={onSearchKey} />
       {searching ? (
         <div ref={list} role="group" aria-label={t.search.label} onKeyDown={onListKey} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-3">
           {hits.length === 0 ? (

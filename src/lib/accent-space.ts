@@ -89,7 +89,8 @@ export function pastelColors(accent: string, surfaces: readonly string[]): Accen
   const fill = pastelFill(accent);
   const fillHover = toHex({ l: 0.81, c: pastelChroma(c), h });
   const ink = darkenedFor(toHex({ l: 0.5, c: deep, h }), surfaces, 4.5);
-  const control = darkenedFor(toHex({ l: 0.62, c: deep, h }), surfaces, 3);
+  // A little over 3:1: in a row of radios it lies on a ground a shade darker than the page (`--segment`).
+  const control = darkenedFor(toHex({ l: 0.62, c: deep, h }), surfaces, 3.2);
   const label = toHex({ l: 0.25, c: Math.min(0.05, c * 0.4), h });
   const onFill = contrast(label, fill) >= 4.5 && contrast(label, fillHover) >= 4.5 ? label : darkenedFor(label, [fill, fillHover], 4.5);
   return { ink, fill, fillHover, onFill, control };
@@ -138,7 +139,7 @@ export function stageOf(tokens: Omit<Stage, "near">): Stage {
 
 /**
  * What the engine does with a colour, worst first:
- * - `faint`: a filled button melts into the surfaces (dark only: a pastel fill
+ * - `faint`: a button's fill melts into the surfaces (dark only: a pastel fill
  *   is soft by design, its label and the switch's edge read);
  * - `warning` / `danger`: reads as the warning or the error colour;
  * - `grey`: hardly a colour, selection stops standing out;
@@ -147,7 +148,7 @@ export function stageOf(tokens: Omit<Stage, "near">): Stage {
  */
 export type Verdict = "faint" | "warning" | "danger" | "grey" | "shifted" | "exact";
 
-/** Below this a button's edge disappears into the card it sits on. */
+/** Below this only its edge (`--brand-control`) still tells a filled button from the card it sits on. */
 export const FAINT = 1.5;
 /** Up to this the eye takes the derived tone for the pick itself. */
 export const SHIFT = 9;

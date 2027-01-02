@@ -119,7 +119,7 @@ export const settings = {
       light: "Açıklık",
       hex: "Hex kodu",
       trouble: {
-        faint: "Düğme zemine karışıyor.",
+        faint: "Düğmenin dolgusu zemine çok yakın.",
         warning: "Uyarı rengine çok yakın.",
         danger: "Hata rengine çok yakın.",
       },
@@ -322,7 +322,7 @@ export const settings = {
       roadmapView: "Yol haritası kısalır: aşamalar tek sırada, şimdiki adım tek satırda.",
       catalogList: "Önerilen kataloglar GitHub'daki listeden tek tuşla eklenir; liste değişince uygulama güncellemesi gerekmez.",
       driveConnect: "Cloud Save için Google Cloud'da kimlik oluşturmak gerekmez: Google hesabıyla giriş, yedekler kullanıcının kendi Drive'ına.",
-      clawdstage: "Ayarlar → Dev Mode'dan isteğe bağlı kurulur; oyun açıkken kendiliğinden duraklar.",
+      clawdstage: "Ayarlar > Dev Mode'dan isteğe bağlı kurulur; oyun açıkken kendiliğinden duraklar.",
       consentBrand: "Doğrulanmış bir alan adıyla Google'ın izin ekranı uygulamanın adını ve simgesini gösterir.",
     },
   },

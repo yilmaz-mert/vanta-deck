@@ -245,7 +245,7 @@ export function AccentStudio({
           <span className="font-medium text-foreground">{t.title}</span>
           <span className="text-muted-foreground"> · {paletteName}</span>
         </PopoverTitle>
-        <span role="img" aria-label={t.compare} title={t.compare} className="flex h-6 w-11 shrink-0 overflow-hidden rounded-[6px] border border-hairline">
+        <span role="img" aria-label={t.compare} title={t.compare} className="flex h-6 w-11 shrink-0 overflow-hidden rounded-sm border border-hairline">
           <span className="flex-1" style={{ backgroundColor: before }} />
           <span ref={(el) => void (nodes.after = el)} className="flex-1" />
         </span>
@@ -258,7 +258,7 @@ export function AccentStudio({
           data-repainting=""
           inert
           aria-hidden
-          className="card-edge flex items-center gap-3 rounded-[10px] border border-card-border bg-surface px-2.5 py-2"
+          className="card-edge flex items-center gap-3 rounded-md border border-card-border bg-surface px-2.5 py-2"
         >
           <Button size="sm" variant="primary">
             {t.preview.button}
@@ -282,10 +282,10 @@ export function AccentStudio({
                 aria-valuemax={100}
                 onKeyDown={onKey(axis)}
                 {...drags[axis]}
-                className="relative flex h-4 cursor-ew-resize touch-none items-center rounded-[6px] outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover"
+                className="relative flex h-4 cursor-ew-resize touch-none items-center rounded-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover"
                 style={{ width: W }}
               >
-                <span ref={(el) => void (r.bar = el)} aria-hidden className="h-3 w-full rounded-[6px] border border-hairline" />
+                <span ref={(el) => void (r.bar = el)} aria-hidden className="h-3 w-full rounded-sm border border-hairline" />
                 <span
                   ref={(el) => void (r.thumb = el)}
                   aria-hidden
@@ -319,7 +319,7 @@ export function AccentStudio({
             if (isHexColor(full)) commit(pickOf(full, dark));
           }}
           onBlur={(e) => void (e.target.value = pickHex(live.current ?? p, dark))}
-          className="numeric h-8 w-[92px] min-w-0 rounded-lg border border-hairline bg-canvas px-3 text-[13px] text-foreground outline-none transition-[border-color] duration-150 select-text hover:border-hairline-strong focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="numeric h-8 w-[92px] min-w-0 rounded-lg border border-input bg-field px-3 text-[13px] text-foreground outline-none transition-[border-color] duration-150 select-text hover:border-field-border-hover focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-ring/60"
         />
         <span className="flex-1" />
         <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -347,7 +347,7 @@ function Trouble({ hex, stage, onSnap }: { hex: string; stage: Staged; onSnap: (
         <button
           type="button"
           onClick={() => onSnap(safe)}
-          className="flex shrink-0 items-center gap-1.5 rounded-[5px] font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex shrink-0 items-center gap-1.5 rounded-sm font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="size-2.5 rounded-[3px] border border-hairline" style={{ backgroundColor: colorsOn(safe, stage).fill }} />
           {t.snap}

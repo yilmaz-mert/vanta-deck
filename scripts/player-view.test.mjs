@@ -88,7 +88,7 @@ const arriving = (title, flow, more = {}, rest = {}) => video(title, { state: "a
 test("a video that arrives says how it can be watched, or what stops it", () => {
   const said = (flow, more, preparing = false, m = tr) => comingSaid(coming(flow, more), preparing, m);
   assert.deepEqual(said({ kind: "now" }), { short: "İzlenebilir", text: "Kesintisiz izlenebilir" });
-  assert.deepEqual(said({ kind: "in", seconds: 250 }), { short: "~4 dk sonra", text: "Kesintisiz izlemek için yaklaşık 4 dk beklemek gerek" });
+  assert.deepEqual(said({ kind: "in", seconds: 250 }), { short: "~4 dk sonra", text: "Yaklaşık 4 dk sonra kesintisiz izlenir" });
   assert.equal(said({ kind: "tooSlow" }).text, "Bu hızla kesintisiz izlenemez");
   assert.equal(said({ kind: "unknown" }, { fetch: "gameMode" }).text, "Oyun modu ya da bir kural indirmeyi duraklattı");
   // All that is ahead is there: it does not matter that nothing more comes.
@@ -110,12 +110,12 @@ test("the card of a download that still runs", () => {
   };
   const wait = { kind: "in", seconds: 250 };
   assert.equal(foot([]), null);
-  assert.deepEqual(foot([arriving("Film (2019)", wait)]), ["Film (2019)", "Kesintisiz izlemek için yaklaşık 4 dk beklemek gerek"]);
+  assert.deepEqual(foot([arriving("Film (2019)", wait)]), ["Film (2019)", "Yaklaşık 4 dk sonra kesintisiz izlenir"]);
   // Nothing of any is there: the first one; then the one that is next.
   const two = [arriving("Show S01E01", wait), arriving("Show S01E02", { kind: "now" })];
   assert.deepEqual(foot(two)[0], "Show S01E01");
   assert.deepEqual(foot(two, "Show S01E02"), ["Show S01E02", "S01E02: Kesintisiz izlenebilir"]);
-  assert.deepEqual(foot(two, "Show S01E02", "Show S01E01"), ["Show S01E01", "S01E01: Hazırlanıyor: ilk kısım inince film başlar"]);
+  assert.deepEqual(foot(two, "Show S01E02", "Show S01E01"), ["Show S01E01", "S01E01: Hazırlanıyor, ilk kısım inince film başlar"]);
   assert.deepEqual(foot([video("Show S01E01", { coming: null, position: 72 }), two[1]], "Show S01E01")[1], "S01E01: Kaldığın yer: 1:12");
   assert.equal(foot([arriving("Film (2019)", wait, {}, { playing: true })])[1], "Oynatıcıda açık");
   // The one before it was watched, and this one cannot begin yet: it is told, not the old one.

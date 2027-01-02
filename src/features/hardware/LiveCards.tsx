@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useHardware } from "@/app/hardware";
 import { useUiStore } from "@/app/ui-store";
+import { Figure } from "@/components/ui/figure";
 import { MiniSparkline } from "@/components/ui/mini-sparkline";
 import { Panel } from "@/components/ui/panel";
 import { formatCount, useT } from "@/i18n";
@@ -145,7 +146,7 @@ function Card({
         <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
         <p className={cn("h-[18px] truncate text-[12px] leading-[18px] text-muted-foreground", measured && "numeric")} title={name}>
           {short === undefined ? (
-            name
+            measured ? <Figure>{name}</Figure> : name
           ) : (
             <>
               <span className="@[310px]:hidden">{short}</span>
@@ -173,7 +174,7 @@ function Headline({ what, temp, load, temps, loads }: { what: string; temp: Read
   const [series, range, format] = hot ? ([temps, TEMPS, formatTemp] as const) : ([loads, PERCENT, formatWholePercent] as const);
   return (
     <div className={`flex h-[68px] items-center gap-2.5 px-5 @[220px]:gap-4 ${AGED}`}>
-      <p className="numeric min-w-[98px] shrink-0 text-[28px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground">{known(value, format)}</p>
+      <p className="numeric min-w-[98px] shrink-0 text-[28px] leading-none font-semibold tracking-[-0.02em] whitespace-nowrap text-foreground"><Figure unit={15}>{known(value, format)}</Figure></p>
       {series === null ? null : <LastMinute series={series} range={range} format={format} label={t.history(`${what}: ${hot ? t.temp : t.load}`, known(value, format))} {...(hot ? { mark: CRITICAL_TEMP } : {})} />}
     </div>
   );
@@ -197,7 +198,7 @@ function Value({ term, read, words = "{value}", wide = false }: { term: string |
         {name}
       </dt>
       <dd className={`shrink-0 text-foreground @[400px]:text-[13px] ${AGED}`}>
-        <Rich text={value === UNKNOWN ? "{value}" : words} values={{ value: <span className="numeric">{value}</span> }} />
+        <Rich text={value === UNKNOWN ? "{value}" : words} values={{ value: <span className="numeric"><Figure>{value}</Figure></span> }} />
       </dd>
     </div>
   );

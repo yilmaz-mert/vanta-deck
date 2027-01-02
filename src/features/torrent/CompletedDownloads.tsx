@@ -9,6 +9,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { InstallLine } from "@/components/game/InstallLine";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { CARD } from "@/components/ui/panel";
 import { ScanBeam } from "@/components/ui/scan-beam";
 import { dateFormat, useT } from "@/i18n";
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { ChainBadge, ChainBody } from "./AutoInstallParts";
 import { isChainBusy } from "./auto-install-view";
 import { WatchButton } from "@/features/player";
-import { CardFoot, FILLED } from "./CardFoot";
+import { CardFoot } from "./CardFoot";
 import { type CardState, cardState, leadCard, setupNote } from "./completed-card";
 import { FilmFoot } from "./FilmFoot";
 import { stopTitle } from "./InstallEnd";
@@ -122,7 +123,14 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
             {item.name}
           </h3>
           <p className="tabular-nums mt-1.5 flex min-w-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted-foreground">
-            <Badge tone="strong" className={cn(running && "border-work-install/35 bg-work-install/10")}>
+            <span className="truncate" title={settled ? `${installed.folder}\n${t.completed.badge} · ${meta}` : undefined}>
+              {settled ? (
+                dateFormat(DATE).format(new Date(installed.at * 1000))
+              ) : (
+                <Rich text={t.completed.meta("{size}", item.fileCount, finished)} values={{ size: <span className="numeric"><Figure>{formatSize(item.totalBytes)}</Figure></span> }} />
+              )}
+            </span>
+            <Badge tone={running ? "install" : "strong"}>
               {chain ? (
                 <ChainBadge chain={chain} />
               ) : (
@@ -140,13 +148,6 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
                 </>
               )}
             </Badge>
-            <span className="truncate" title={settled ? `${installed.folder}\n${t.completed.badge} · ${meta}` : undefined}>
-              {settled ? (
-                dateFormat(DATE).format(new Date(installed.at * 1000))
-              ) : (
-                <Rich text={t.completed.meta("{size}", item.fileCount, finished)} values={{ size: <span className="numeric">{formatSize(item.totalBytes)}</span> }} />
-              )}
-            </span>
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -164,7 +165,7 @@ function CompletedCard({ item, lead, onInstall, onRemove }: CardProps) {
             </Button>
           )}
           {state === "gone" || wipes ? null : (
-            <Button size="icon" variant="ghost" aria-label={removeLabel} title={removeLabel} disabled={busy} onClick={onRemove}>
+            <Button size="icon" variant={listOnly ? "ghost" : "quietDanger"} aria-label={removeLabel} title={removeLabel} disabled={busy} onClick={onRemove}>
               {listOnly ? <ListX /> : <Trash2 />}
             </Button>
           )}
@@ -199,7 +200,7 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
   // The library is still looking for the game's program.
   const asking = install?.phase === "completed" && !install.planned && install.library === null;
 
-  const next = lead ? { size: "sm" as const, variant: "primary" as const, className: FILLED } : { size: "sm" as const };
+  const next = lead ? { size: "sm" as const, variant: "primary" as const } : { size: "sm" as const };
   const toGame =
     game === undefined || (game === null && asking) ? null : game === null ? (
       <Button size="sm" onClick={() => requestScan(folder, true)}>
@@ -267,13 +268,13 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
             </Button>
           }
         >
-          {c.movingBadge} <span className="numeric">{moved}</span>
+          {c.movingBadge} <span className="numeric"><Figure>{moved}</Figure></span>
         </CardFoot>
       );
     case "gone":
       return (
         <CardFoot
-          icon={item.setupWiped ? <Check className="text-brand" aria-hidden /> : <CircleAlert aria-hidden />}
+          icon={item.setupWiped ? <Check className="text-faint" aria-hidden /> : <CircleAlert aria-hidden />}
           warning={!item.setupWiped}
           actions={
             <Button size="sm" onClick={onRemove}>
@@ -288,14 +289,14 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
     case "cleaned":
       // The game is fine, so nothing is wrong: the files were deleted after the install, or by hand.
       return (
-        <CardFoot icon={<Check className="text-brand" aria-hidden />} title={folder} actions={toGame}>
+        <CardFoot icon={<Check className="text-faint" aria-hidden />} title={folder} actions={toGame}>
           {setupNote(item.autoInstall, install, game) === "pick" ? t.auto.done.pick : item.setupWiped ? t.auto.setupWiped : c.folderMissing}
         </CardFoot>
       );
     case "inPlace":
       return (
         <CardFoot
-          icon={<Gamepad2 className="text-brand" aria-hidden />}
+          icon={<Gamepad2 className="text-faint" aria-hidden />}
           title={item.folder}
           actions={
             <>
@@ -320,7 +321,7 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
           {/* The game is there to open, its setup files are there to go: the buttons say both. */}
           <div className="mt-auto flex min-h-11 items-center gap-3 pt-3">
             {!wipes ? null : (
-              <Button size="sm" variant="ghost" className="-ml-3 min-w-0 shrink" title={c.wipeHint} onClick={onRemove}>
+              <Button size="sm" variant="quietDanger" className="-ml-3 min-w-0 shrink" title={c.wipeHint} onClick={onRemove}>
                 <Trash2 />
                 <span className="truncate">
                   {c.wipeSetup}
@@ -376,7 +377,7 @@ function Foot({ item, state, wipes, lead, onInstall, onRemove }: CardProps & { s
       const Icon = TO_OPEN[state];
       return (
         <CardFoot
-          icon={<Icon className={cn(state === "video" && "text-brand")} aria-hidden />}
+          icon={<Icon className={cn(state === "video" && "text-faint")} aria-hidden />}
           actions={
             <Button size="sm" onClick={() => openCompletedFolder(item.id)}>
               <FolderOpen />

@@ -17,8 +17,8 @@ export const Dialog = DialogPrimitive.Root;
 
 /** As fast as a switch: the size follows its knob. */
 const RESIZE: Transition = { duration: DUR.base, ease: EASE_OUT };
-/** Framer corrects the radius only from `style`: as `rounded-[16px]`. */
-const RADIUS = { borderRadius: 16 };
+/** Framer corrects the radius only from `style`: as `rounded-xl`. */
+const RADIUS = { borderRadius: 12 };
 /** Inside a `resizes` dialog: its parts keep their size while the box glides. */
 const Resizing = createContext(false);
 
@@ -72,7 +72,7 @@ export function DialogContent({
           {...glide}
           className={cn(
             "dialog-content fixed top-1/2 left-1/2 z-50 flex max-h-[min(720px,calc(100vh-64px))] -translate-x-1/2 -translate-y-1/2 flex-col",
-            "rounded-[16px] border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
+            "rounded-xl border border-card-border bg-popover shadow-[inset_0_1px_0_var(--card-rim),var(--shadow-lift)] outline-none",
             SIZES[size],
             className,
           )}

@@ -27,6 +27,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { getT, type Messages, useT } from "@/i18n";
 import { Dotted, Rich } from "@/i18n/rich";
 import { wizardFailure } from "@/lib/install-progress";
@@ -334,7 +335,7 @@ export function StopView({
             <p className="text-[15px] font-medium text-foreground">{s.partialTitle}</p>
             <p className="numeric mt-2 text-[13px] leading-relaxed break-all text-foreground select-text">{partial.target}</p>
             <p className="mt-1 text-[13px] text-muted-foreground tabular-nums">
-              <Rich text={s.partialContents(partial.files, "{size}")} values={{ size: <span className="numeric">{formatSize(partial.bytes)}</span> }} />
+              <Rich text={s.partialContents(partial.files, "{size}")} values={{ size: <span className="numeric"><Figure>{formatSize(partial.bytes)}</Figure></span> }} />
             </p>
             <p className="mt-2.5 text-[13px] leading-relaxed text-foreground">{s.partialWarning}</p>
             {why === "unsure" ? (

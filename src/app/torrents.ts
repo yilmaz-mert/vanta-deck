@@ -398,14 +398,15 @@ function chainEnded(item: CompletedDownload, notice: ChainNotice): Omit<Notice, 
 export const openCompletedFolder = (id: number): void =>
   void ipc.torrents.openCompletedFolder(id).catch((e: unknown) => notify({ tone: "error", title: getT().torrent.notices.folderOpenFailed, message: errorMessage(e) }));
 
-/** "Dosya kilidini bırak": a finished torrent leaves the engine (files kept). */
-export async function releaseTorrent(id: number): Promise<CompletedDownload | null> {
+/** "Paylaşımı durdur", or "Tamamlananlar'a taşı" for one that is not `shared`: a finished torrent leaves the engine (files kept). */
+export async function releaseTorrent(id: number, shared: boolean): Promise<CompletedDownload | null> {
+  const n = getT().torrent.notices;
   try {
     const done = await ipc.torrents.release(id);
-    notify({ tone: "success", title: getT().torrent.notices.released, message: getT().torrent.notices.releasedHint(done.name) });
+    notify({ tone: "success", title: shared ? n.released : n.movedToCompleted, message: n.releasedHint(done.name) });
     return done;
   } catch (e) {
-    notify({ tone: "error", title: getT().torrent.notices.releaseFailed, message: errorMessage(e) });
+    notify({ tone: "error", title: shared ? n.releaseFailed : n.moveToCompletedFailed, message: errorMessage(e) });
     return null;
   }
 }

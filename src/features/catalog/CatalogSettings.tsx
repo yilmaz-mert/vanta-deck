@@ -7,6 +7,7 @@ import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { Field, Input, Textarea } from "@/components/ui/input";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { Switch } from "@/components/ui/switch";
@@ -65,7 +66,7 @@ function OwnSource({ source, tool }: { source: CatalogSource; tool: CatalogToolS
               <>
                 <VantaLoader size={14} />
                 {t.catalog.first.steps[tool.step.phase]}
-                {share !== null ? <span className="numeric text-foreground">{formatWholePercent(Math.floor(share * 100))}</span> : null}
+                {share !== null ? <span className="numeric text-foreground"><Figure>{formatWholePercent(Math.floor(share * 100))}</Figure></span> : null}
               </>
             ) : (
               <span className="truncate">
@@ -138,11 +139,12 @@ function JsonSources() {
             onChange={(e) => setUrl(e.target.value)}
             placeholder={s.urlPlaceholder}
             inputMode="url"
+            aria-invalid={error ? true : undefined}
             aria-describedby={error ? "catalog-url-error" : "catalog-url-hint"}
             disabled={adding}
           />
         </Field>
-        <BusyButton busy={adding} icon={<Plus aria-hidden />} type="submit" variant="primary" disabled={adding || bulkRunning || url.trim() === ""} className="mt-[22px]">
+        <BusyButton busy={adding} icon={<Plus aria-hidden />} type="submit" disabled={adding || bulkRunning || url.trim() === ""} className="mt-[22px]">
           {s.add}
         </BusyButton>
       </form>
@@ -409,11 +411,10 @@ function SourceRow({ source }: { source: CatalogSource }) {
       </Button>
       <Button
         size="icon"
-        variant="ghost"
+        variant="quietDanger"
         disabled={busy !== null}
         aria-label={s.removeOf(source.name)}
         title={s.remove}
-        className="hover:text-destructive"
         onClick={() => setAsking(true)}
       >
         <Trash2 />

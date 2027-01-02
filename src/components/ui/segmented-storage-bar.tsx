@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { Figure } from "./figure";
 
 /**
  * Segment colours: games = accent, downloads = the download tone, app data / Cloud Save =
@@ -73,7 +74,7 @@ export function StorageLegend({
           <span className="min-w-0 truncate" title={s.label}>
             {s.label}
           </span>
-          <span className="numeric ml-auto shrink-0 text-right font-medium text-foreground">{s.value > 0 ? format(s.value) : "—"}</span>
+          <span className="numeric ml-auto shrink-0 text-right font-medium text-foreground"><Figure>{s.value > 0 ? format(s.value) : "—"}</Figure></span>
         </li>
       ))}
     </ul>

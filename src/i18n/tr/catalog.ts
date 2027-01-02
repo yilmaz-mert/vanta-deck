@@ -20,9 +20,11 @@ export const catalog = {
     sources: "Kaynak süzgeci",
     sort: "Sıralama",
     sorts: { newest: "En yeni", title: "Ada göre", size_desc: "En büyük", size_asc: "En küçük" },
-    pickHint: "Tıkla: yalnız bu · tekrar: gizle · tekrar: sıfırla",
-    pickState: { none: "süzülmüyor", only: "yalnız bu gösteriliyor", hide: "gizleniyor" },
-    showingOnly: (names: string) => `Yalnız ${names}`,
+    pickHint: "Bir tıkla yalnızca o kaynak gösterilir, ikinciyle gizlenir",
+    /** What the next click does. */
+    pickNext: { none: "Yalnızca bunu göster", only: "Bunu gizle", hide: "Süzgeci kaldır" },
+    pickState: { none: "gösteriliyor", only: "yalnızca bu gösteriliyor", hide: "gizli" },
+    showingOnly: (names: string) => `Yalnızca ${names}`,
     hiding: (names: string) => `${names} hariç`,
     sourcesOf: (n: number) => `${n} kaynak`,
     clearPicks: "Temizle",
@@ -41,7 +43,7 @@ export const catalog = {
     allOff: "Bütün kataloglar kapalı",
     allOffBody: "Ayarlar > Katalog Kaynakları'ndan en az bir kataloğu aç.",
     openSettings: "Ayarları aç",
-    sendToTorrent: "Torrent'e gönder",
+    download: "İndir…",
     openLink: "Bağlantıyı aç",
     openLinkOn: (host: string) => `${host} bağlantısını aç`,
     noLink: "Bağlantı yok",
@@ -58,7 +60,7 @@ export const catalog = {
   },
   notices: {
     readFailed: "Katalog okunamadı",
-    sendFailed: "Torrent'e gönderilemedi",
+    sendFailed: "İndirme açılamadı",
     openFailed: "Bağlantı açılamadı",
     refreshed: "Kataloglar yenilendi",
     refreshedDetail: (updated: number, unchanged: number, added: number) =>

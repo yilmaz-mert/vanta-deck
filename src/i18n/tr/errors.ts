@@ -18,7 +18,7 @@ export const errors = {
   partialLeft: (count: number) => `${count} dosya silinemedi; başka bir programda açık olabilir. Biraz sonra yeniden dene.`,
   partialOccupied: "Bu klasörde artık bir indirme ya da kütüphanendeki bir oyun var; hiçbir şey silinmedi.",
   holdsGame:
-    "Kütüphanendeki bir oyun bu indirmenin klasöründen çalışıyor; hiçbir şey silinmedi. Oyunu silmek istersen önce indirmeyi listeden çıkar, sonra oyunun sayfasında «Oyunu sil»e bas.",
+    "Kütüphanendeki bir oyun bu indirmenin klasöründen çalışıyor; hiçbir şey silinmedi. Oyunu silmek istersen önce indirmeyi listeden çıkar, sonra oyunun sayfasında “Oyunu sil”e bas.",
   sharedFolder:
     "Listedeki başka bir indirme de bu klasörü kullanıyor; hiçbir şey silinmedi. Artık istemediğini dosyalarını silmeden listeden çıkar, sonra yeniden dene.",
   /** A folder that cannot go into the film folder. */
@@ -56,9 +56,9 @@ export const errors = {
     busy: "SteamGridDB şu an yanıt vermiyor. Biraz sonra yeniden dene.",
     keyNotStored: "Anahtar bu bilgisayara kaydedilemedi. Yeniden dene.",
   },
-  launchArgsControl: "Başlatma argümanları satır sonu ya da denetim karakteri içeremez",
-  launchArgsQuote: "Başlatma argümanlarında kapanmamış tırnak var",
-  launchArgsTooLong: (max: number) => `Başlatma argümanları en fazla ${max} karakter olabilir`,
+  launchArgsControl: "Başlatma seçenekleri satır sonu ya da denetim karakteri içeremez",
+  launchArgsQuote: "Başlatma seçeneklerinde kapanmamış tırnak var",
+  launchArgsTooLong: (max: number) => `Başlatma seçenekleri en fazla ${max} karakter olabilir`,
   notesTooLong: (max: number) => `Not en fazla ${max} karakter olabilir`,
   /** Calling a folder "not a game" (`library::service`), and an answer about a game's copies (`library::repo`). */
   library: {
@@ -92,8 +92,8 @@ export const errors = {
     running: "Oyun çalışırken taşınamaz; önce oyunu kapat.",
     busy: "Başka bir taşıma sürüyor; bitmesini bekle.",
     inProgress: "Dosyalar taşınıyor; taşıma bitince yeniden dene.",
-    steam: "Steam oyunlarını Steam → Ayarlar → Depolama üzerinden taşıyın.",
-    xbox: "Xbox oyunlarını Xbox uygulaması üzerinden taşıyın.",
+    steam: "Steam oyunlarını Steam > Ayarlar > Depolama'dan taşı.",
+    xbox: "Xbox oyunlarını Xbox uygulamasından taşı.",
     sourceMissing: "Klasör bulunamadı.",
     sourceLink: "Klasör bir bağlantı (symlink/junction); taşınamaz.",
     sourceShared: "Klasör ortak kullanılıyor: içinde başka oyunlar, indirme klasörü ya da kişisel klasörler var ya da sürücünün kendisi. Taşınsaydı başka dosyalar da giderdi.",
@@ -122,7 +122,7 @@ export const errors = {
     template: "https:// ile başlayan düz bir adres gir; soru işareti, boşluk ve özel karakter kullanılamaz.",
     read: "Windows'un ağ ayarları okunamadı.",
     failed: (step: number) => `Windows ayarı kabul etmedi (adım ${step}).`,
-    notApplied: "Windows yeni sunucuları kullanmıyor. Bu ağ için Windows Ayarları'nda ayrıca DNS tanımlı olabilir: Ayarlar → Ağ ve İnternet → ağın özellikleri.",
+    notApplied: "Windows yeni sunucuları kullanmıyor. Bu ağ için Windows Ayarları'nda ayrıca DNS tanımlı olabilir: Ayarlar > Ağ ve İnternet > ağın özellikleri.",
     noAutomatic: "Bu bağdaştırıcının IP adresi elle girilmiş; otomatiğe dönerse hiç DNS sunucusu kalmaz. Bunun yerine bir sağlayıcı seç.",
   },
   /** Installing and running the DPI engine (`network::dpi::model::DpiSetupError`) and what the service itself reports. */

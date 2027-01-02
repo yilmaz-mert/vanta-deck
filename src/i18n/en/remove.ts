@@ -160,7 +160,7 @@ export const remove: Messages["remove"] = {
     text: (title) => `${title} leaves the list, and later scans leave it out too.`,
     files: "Its files stay where they are",
     hours: "Its playtime and notes are deleted for good",
-    undo: "To see it in scans again, undo this in Settings → Library",
+    undo: "To see it in scans again, undo this in Settings > Library",
     yes: "Yes, take it off the list",
   },
   setupDialog: {

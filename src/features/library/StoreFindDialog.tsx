@@ -5,6 +5,7 @@ import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { StatusDot } from "@/components/ui/status-dot";
 import { formatCount, getT, useT } from "@/i18n";
 import { Rich } from "@/i18n/rich";
@@ -178,7 +179,7 @@ function FindRow({ game, on, disabled, onChange }: { game: StoreGame; on: boolea
         </p>
       </div>
       <div className="w-[34%] shrink-0 text-right">
-        {game.sizeBytes !== null ? <p className="numeric truncate text-[12px] text-muted-foreground">{formatBytes(game.sizeBytes)}</p> : null}
+        {game.sizeBytes !== null ? <p className="numeric truncate text-[12px] text-muted-foreground"><Figure>{formatBytes(game.sizeBytes)}</Figure></p> : null}
         <p className={cn("mt-0.5 truncate text-[11px] text-faint", game.exeName && "numeric")} title={game.exeName ?? undefined}>
           {game.exeName ?? (game.store === "xbox" ? s.xboxExe : s.noExe)}
         </p>

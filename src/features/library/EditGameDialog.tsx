@@ -243,7 +243,7 @@ function ArtworkSlots({ game, busy, setBusy, onPick }: PanelProps & { onPick: (k
         <div className="flex flex-col gap-6">
           <Slot
             kind="cover"
-            preview={<GameCover game={game} className="w-[132px] rounded-[10px] border border-hairline" />}
+            preview={<GameCover game={game} className="w-[132px] rounded-md border border-hairline" />}
             game={game}
             busy={busy}
             canSearch={sgdbConfigured !== null}
@@ -329,7 +329,7 @@ function WidePreview({ path, contain = false }: { path: string | null; contain?:
   const e = useT().library.edit;
   const src = assetUrl(path);
   return (
-    <div className="relative grid h-[96px] place-items-center overflow-hidden rounded-[10px] border border-hairline bg-canvas">
+    <div className="relative grid h-[96px] place-items-center overflow-hidden rounded-md border border-hairline bg-canvas">
       {src ? (
         <img
           src={src}

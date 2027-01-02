@@ -3,6 +3,7 @@ import { useAutomation } from "@/app/automation";
 import { formatAgo } from "@/app/cloud";
 import { formatBytes } from "@/app/library";
 import { VantaLoader } from "@/components/brand/VantaLoader";
+import { Figure } from "@/components/ui/figure";
 import { StripAction, TAB_BADGE, TabStrip } from "@/components/ui/tab-strip";
 import { useT } from "@/i18n";
 import { useSteady } from "@/lib/use-steady";
@@ -36,11 +37,11 @@ function TabBadge({ id }: { id: HubTab }) {
   const rules = useAutomation((s) => s.rules);
   if (id === "care") {
     const bytes = caches ? cleanableBytes(caches) : 0;
-    return bytes > 0 ? <span className={cn(TAB_BADGE, "numeric border border-hairline bg-elevated text-foreground")}>{formatBytes(bytes)}</span> : null;
+    return bytes > 0 ? <span className={cn(TAB_BADGE, "numeric bg-elevated text-foreground")}><Figure>{formatBytes(bytes)}</Figure></span> : null;
   }
   if (id === "automation") {
     const active = rules?.filter((r) => r.enabled).length ?? 0;
-    return active > 0 ? <span className={cn(TAB_BADGE, "tabular-nums border border-hairline bg-elevated text-foreground")}>{m.activeCount(active)}</span> : null;
+    return active > 0 ? <span className={cn(TAB_BADGE, "tabular-nums bg-elevated text-foreground")}>{m.activeCount(active)}</span> : null;
   }
   return null;
 }

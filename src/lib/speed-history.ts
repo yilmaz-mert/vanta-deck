@@ -15,14 +15,12 @@ export function peaks(history: readonly SpeedSample[]): SpeedSample {
 
 const FLOOR = 128 * 1024;
 
-/** The top of the vertical axis: the highest speed rounded up to 1, 2, 5 or 10 × a power of ten (never below 128 KB/s). */
+/** The top of the vertical axis: the highest speed rounded up to 1, 2 or 5 × 1, 10 or 100 of the unit it is written in (never below 128 KB/s). */
 export function niceMax(value: number): number {
   if (!Number.isFinite(value) || value <= FLOOR) return FLOOR;
-  const magnitude = 10 ** Math.floor(Math.log10(value));
-  for (const step of [1, 2, 5, 10]) {
-    if (value <= step * magnitude) return step * magnitude;
-  }
-  return 10 * magnitude;
+  const unit = 1024 ** Math.floor(Math.log2(value) / 10);
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => value <= n * unit);
+  return (step ?? 1024) * unit;
 }
 
 /**

@@ -24,7 +24,7 @@ test("text has six sizes", () => {
 });
 
 test("a corner outside the theme's scale is one of those worked out already", () => {
-  const known = ["2px", "3px", "5px", "6px", "7px", "9px", "10px", "11px", "12px", "13px", "14px", "16px", "18px", "inherit"];
+  const known = ["2px", "3px", "5px", "7px", "9px", "10px", "inherit"];
   assert.deepEqual(strays(/\brounded(?:-[a-z]{1,2})?-\[([^\]]+)\]/g, known), []);
 });
 
@@ -35,7 +35,7 @@ test("a panel's title has an icon only where it tells two panels apart", () => {
 });
 
 test("a card takes its look from panel.tsx", () => {
-  assert.deepEqual(strays(/\b(rounded-\[14px\] border border-card-border bg-surface)/g, []).map((s) => s.split(":")[0]), ["components/ui/panel.tsx"]);
+  assert.deepEqual(strays(/\b(rounded-\[10px\] border border-card-border bg-surface)/g, []).map((s) => s.split(":")[0]), ["components/ui/panel.tsx"]);
 });
 
 test("a busy button keeps its label; only the icon turns into the loader (BusyButton)", () => {

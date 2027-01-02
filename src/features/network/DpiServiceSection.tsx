@@ -100,7 +100,7 @@ function Actions({ state }: { state: DpiState }) {
         text={() => Promise.resolve(dpiDiagnosis(version, state))}
         onFail={(e) => notify({ tone: "error", title: s.copyFailed, message: errorMessage(e) })}
       />
-      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask("uninstall")}>
+      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="quietDanger" className="ml-auto" disabled={busy !== null} onClick={() => ask("uninstall")}>
         {s.remove}
       </BusyButton>
     </>

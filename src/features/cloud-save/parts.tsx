@@ -119,7 +119,7 @@ export function BackupButton({
         <CancelButton gameId={gameId} title={title} size={button.size} className={PLACE} />
       ) : (
         // A press while it turns is not a second backup. It dims only for work that lasts.
-        <Button {...button} className={cn(PLACE, button.variant === "ghost" && QUIET)} title={hint} disabled={disabled || (active && steady)} aria-busy={active} onClick={() => (active ? undefined : onBackup())}>
+        <Button {...button} className={cn(PLACE, button.variant === "ghost" && ON_LIT_ROW)} title={hint} disabled={disabled || (active && steady)} aria-busy={active} onClick={() => (active ? undefined : onBackup())}>
           {active || done ? <VantaLoader tone="mono" done={done} /> : <CloudUpload />}
           {children}
         </Button>
@@ -129,8 +129,8 @@ export function BackupButton({
 }
 
 const PLACE = "col-start-1 row-start-1";
-/** The frame of the filled look, unseen, so neither is wider; and a hover that shows on a row that lights up itself. */
-const QUIET = "border border-transparent hover:bg-elevated-hover";
+/** A hover that shows on a row that lights up itself. */
+const ON_LIT_ROW = "hover:bg-elevated-hover";
 
 /** Only such a row keeps the filled button: on the others a press would answer "up to date". */
 export const needsBackup = (game: Pick<CloudGame, "state" | "lastError">): boolean =>

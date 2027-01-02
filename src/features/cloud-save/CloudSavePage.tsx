@@ -1,4 +1,4 @@
-import { Check, ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, FilePlus2, Undo2, FolderSearch, HardDriveDownload, History, Link2, Search, Settings2, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, CircleStop, CloudDownload, CloudUpload, EyeOff, FilePlus2, Undo2, FolderSearch, HardDriveDownload, History, Link2, Settings2, Trash2, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import {
   backupAll,
@@ -22,7 +22,8 @@ import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { BusyButton } from "@/components/ui/busy-button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
+import { Figure } from "@/components/ui/figure";
+import { SearchField } from "@/components/ui/search-field";
 import { Select } from "@/components/ui/select";
 import { PageHeader } from "@/components/ui/page-header";
 import { Panel, PanelHeader } from "@/components/ui/panel";
@@ -313,10 +314,7 @@ function GamesPanel({ query, onQuery }: { query: string; onQuery: (query: string
               <span className="hidden text-[12px] text-muted-foreground @2xl:inline">
                 <Rich text={p.located(located.length)} values={{ count: <span className="tabular-nums text-foreground">{located.length}</span> }} />
               </span>
-              <div className="relative w-[220px]">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" aria-hidden />
-                <Input type="search" className="h-8 pl-8" aria-label={p.searchGames} placeholder={p.searchGames} value={query} onChange={(e) => onQuery(e.target.value)} />
-              </div>
+              <SearchField size="sm" className="w-[220px]" label={p.searchGames} value={query} onChange={onQuery} />
             </div>
           }
         />
@@ -353,7 +351,7 @@ function FoldPanel({ title, searching, startsOpen = false, children }: { title: 
         aria-expanded={shown}
         disabled={searching}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 rounded-[14px] px-5 py-4 text-left text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-[10px] px-5 py-4 text-left text-[13px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronDown className={cn("size-4 shrink-0 text-faint transition-transform", shown && "rotate-180")} aria-hidden />
         {title}
@@ -393,7 +391,7 @@ function GameRow({ game }: { game: CloudGame }) {
                 text={p.filesSize(game.localFiles)}
                 values={{
                   files: <span className="tabular-nums">{game.localFiles}</span>,
-                  size: <span className="numeric">{formatBytes(game.localBytes)}</span>,
+                  size: <span className="numeric"><Figure>{formatBytes(game.localBytes)}</Figure></span>,
                 }}
               />
             ) : (
@@ -592,9 +590,9 @@ function UnmatchedRow({
             text={played ? `${p.unmatchedMeta(backup.snapshotCount)} · ${p.unmatchedPlayed}` : p.unmatchedMeta(backup.snapshotCount)}
             values={{
               count: <span className="tabular-nums">{backup.snapshotCount}</span>,
-              time: <span className="numeric">{played}</span>,
+              time: <span className="numeric"><Figure>{played ?? ""}</Figure></span>,
               date: <span className="tabular-nums">{formatDateTime(backup.latestAt)}</span>,
-              size: <span className="numeric">{formatBytes(backup.latestSizeBytes)}</span>,
+              size: <span className="numeric"><Figure>{formatBytes(backup.latestSizeBytes)}</Figure></span>,
             }}
           />
         </p>
@@ -642,7 +640,7 @@ function UnmatchedRow({
       </Button>
       <Button
         size="icon"
-        variant="ghost"
+        variant="quietDanger"
         className="ml-auto @3xl:ml-0"
         disabled={linking}
         title={p.deleteTitle}

@@ -16,8 +16,8 @@ export function WatchButton({ download, id, goesOn, disabled = false, className 
   // Its window waits for the first picture.
   const preparing = usePlayer((s) => id !== null && s.state?.preparing === id);
   return (
-    <BusyButton size="sm" className={cn("min-w-[116px]", className)} busy={busy || preparing} disabled={disabled} icon={<Play />} onClick={() => void watch({ download, ...(id === null ? {} : { id }) })}>
-      {goesOn ? t.goOn : t.watch}
+    <BusyButton size="sm" className={cn("min-w-[168px]", className)} busy={busy || preparing} disabled={disabled} icon={<Play />} onClick={() => void watch({ download, ...(id === null ? {} : { id }) })}>
+      {goesOn ? t.keepWatching : t.watch}
     </BusyButton>
   );
 }

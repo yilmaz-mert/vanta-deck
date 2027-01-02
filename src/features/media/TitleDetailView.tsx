@@ -80,7 +80,7 @@ export function TitleDetailView({ id }: { id: string }) {
       {/* `data-cover-slot`: where a cover flight lands (`cover-flight.ts`); `data-part`: what opens after it. */}
       <div data-cover-slot={card.id} className="flex items-start gap-7">
         <div className="w-[152px] shrink-0 @4xl:w-[184px]">
-          <GameCover game={{ id: card.id, title: card.name, coverPath: card.coverPath }} eager className="w-full rounded-[12px] border border-hairline-strong shadow-lift" />
+          <GameCover game={{ id: card.id, title: card.name, coverPath: card.coverPath }} eager className="w-full rounded-lg border border-hairline-strong shadow-lift" />
         </div>
         <div data-part="title" className="min-w-0 flex-1 pt-1">
           <Head key={card.id} page={page} now={now} />

@@ -9,6 +9,7 @@ export const common: Messages["common"] = {
   change: "Change",
   apply: "Apply",
   retry: "Try again",
+  clearSearch: "Clear search",
   copied: "Copied",
   copyPath: "Copy path",
   openInExplorer: "Open in Explorer",

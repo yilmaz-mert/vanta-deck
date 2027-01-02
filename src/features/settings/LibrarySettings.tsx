@@ -71,7 +71,7 @@ export function SteamGridDbSection() {
           )}
           <FetchArtworkButton />
           {configured ? (
-            <Button variant="ghost" onClick={() => void remove()} disabled={busy} className="ml-auto hover:text-destructive">
+            <Button variant="quietDanger" onClick={() => void remove()} disabled={busy} className="ml-auto">
               <Trash2 />
               {t.delete}
             </Button>

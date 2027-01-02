@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { attemptDone, formatPlaytime, useLibrary } from "@/app/library";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { getT, type Messages, useT } from "@/i18n";
 import { Dot } from "@/i18n/rich";
 import { type CopiesRow as Row, copiesRow } from "@/lib/copies";
@@ -131,7 +132,7 @@ function Parts({ parts }: { parts: readonly PlaytimePart[] }) {
         // Two copies may have one name and one time; their order is all they have.
         <span key={i}>
           {i > 0 ? <Dot /> : null}
-          {name} <span className="numeric text-foreground">{time}</span>
+          {name} <span className="numeric text-foreground"><Figure>{time}</Figure></span>
         </span>
       ))}
     </Line>

@@ -12,17 +12,18 @@ import { useUiStore } from "@/app/ui-store";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/i18n";
-import { Dot, Dotted, Rich } from "@/i18n/rich";
+import { Dot, Dotted } from "@/i18n/rich";
 import { formatPercent, plainSize } from "@/lib/format";
 import { type AutoInstallView, dialogs, errorMessage, type FilmContent, type InstallPlan, type InstallTarget, ipc, type TorrentRow } from "@/lib/tauri";
 import { installBarState, installRatio, neverLoaded } from "@/lib/torrent-summary";
 import { revealSoon } from "@/lib/reveal";
 import { cn } from "@/lib/utils";
 import { type ChainAction, chainActions, chainSentence, chainSteps, chainTone, type DownloadFiles, isChainBusy, planEffects } from "./auto-install-view";
-import { CardFoot, FILLED } from "./CardFoot";
+import { CardFoot } from "./CardFoot";
 import { joinPath } from "./install-options";
 import { proposedInstallRoot } from "./InstallTarget";
 import { driveOf } from "./space-check";
@@ -116,9 +117,9 @@ export function useAutoInstallChoice(destination: string): AutoInstallChoice {
 function Option({ checked, onChange, disabled, hint, value, children }: { checked: boolean; onChange: (on: boolean) => void; disabled: boolean; hint: string; value?: string | null; children: ReactNode }) {
   return (
     <label className="flex cursor-pointer items-center gap-3 text-[13px] text-foreground" title={hint}>
-      <input type="checkbox" className="size-4 shrink-0 accent-brand" checked={checked} onChange={() => onChange(!checked)} disabled={disabled} />
+      <input type="checkbox" className="size-4 shrink-0 accent-brand-control" checked={checked} onChange={() => onChange(!checked)} disabled={disabled} />
       <span className="min-w-0 flex-1">{children}</span>
-      {value ? <span className="numeric shrink-0 text-[12px] text-muted-foreground">{value}</span> : null}
+      {value ? <span className="numeric shrink-0 text-[12px] text-muted-foreground"><Figure>{value}</Figure></span> : null}
     </label>
   );
 }
@@ -234,10 +235,9 @@ export function PlanMark({ plan, className }: { plan: NonNullable<TorrentRow["in
       title={[plan.target, ...effects.map((effect) => a.effectHint[effect])].join("\n")}
     >
       <PackageCheck className="size-3.5 shrink-0 text-brand" aria-hidden />
-      <span className="shrink-0">{a.planned}</span>
+      <span className="shrink-0">{a.planned}:</span>
       <span className="min-w-0 truncate text-faint">
-        {"· "}
-        {effects.map((effect) => `${a.effect[effect]} · `)}
+        {effects.length > 0 ? `${effects.map((effect) => a.effect[effect]).join(", ")} · ` : null}
         <span className="numeric">{plan.target}</span>
       </span>
     </p>
@@ -324,7 +324,7 @@ function Steps({ chain, fits }: { chain: AutoInstallView; fits: boolean }) {
             )}
           >
             {state === "done" ? (
-              <Check className="size-3.5 text-brand" aria-hidden />
+              <Check className="size-3.5 text-faint" aria-hidden />
             ) : state === "now" ? (
               <VantaLoader size={12} />
             ) : (
@@ -376,7 +376,7 @@ function useSentence(chain: AutoInstallView, files: DownloadFiles, room: RoomNow
       const drive = driveOf(chain.target);
       if (chain.neededBytes === null || room.freeBytes === null || drive === null) return { icon: stop, text: a.sentence.noSpace };
       return room.fits
-        ? { icon: <Check className="text-brand" aria-hidden />, text: a.sentence.roomNow(drive, plainSize(room.freeBytes)) }
+        ? { icon: <Check aria-hidden />, text: a.sentence.roomNow(drive, plainSize(room.freeBytes)) }
         : { icon: stop, text: a.sentence.noSpaceFor(plainSize(chain.neededBytes), drive, plainSize(room.freeBytes)) };
     }
     case "ownSetup":
@@ -489,7 +489,7 @@ export function ChainBody({ completedId, chain, files, lead, onInstall }: { comp
             const main = i === actions.length - 1 && action !== "cancel";
             const variant = !main ? "ghost" : lead ? "primary" : "secondary";
             return (
-              <Button key={action} size="sm" variant={variant} className={cn(variant === "primary" && FILLED)} title={a.actionHints[action]} disabled={busy !== null} onClick={run[action]}>
+              <Button key={action} size="sm" variant={variant} title={a.actionHints[action]} disabled={busy !== null} onClick={run[action]}>
                 {action === busy ? <VantaLoader size={14} tone={variant === "primary" ? "mono" : "brand"} /> : ICON[action]}
                 {a.actions[action]}
               </Button>
@@ -498,9 +498,9 @@ export function ChainBody({ completedId, chain, files, lead, onInstall }: { comp
         >
           <Dotted text={sentence.text} />
           {eta !== null ? (
-            <span className="text-faint">
+            <span className="text-faint tabular-nums">
               <Dot />
-              <Rich text={t.eta.left("{eta}")} values={{ eta: <span className="numeric">{eta}</span> }} />
+              {t.eta.left(eta)}
             </span>
           ) : null}
         </CardFoot>

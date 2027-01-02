@@ -68,7 +68,7 @@ function MediaCard({ title, now, at, of }: { title: TitleCard; now: number | nul
           }}
           aria-label={c.open(title.name)}
           className={cn(
-            "block w-full overflow-hidden rounded-[12px] border border-hairline outline-none",
+            "block w-full overflow-hidden rounded-lg border border-hairline outline-none",
             "group-hover:border-hairline-strong",
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
           )}
@@ -76,7 +76,7 @@ function MediaCard({ title, now, at, of }: { title: TitleCard; now: number | nul
           <GameCover game={{ id: title.id, title: title.name, coverPath: title.coverPath }} />
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[11px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
+            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[7px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
           />
         </button>
         {canWatch && title.upNext !== null ? (

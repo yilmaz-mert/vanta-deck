@@ -10,6 +10,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { PlayingBadge } from "@/components/game/PlayingBadge";
 import { CoverStateBadge } from "@/components/game/PlayStateMark";
 import { StoreMark } from "@/components/game/StoreMark";
+import { Figure } from "@/components/ui/figure";
 import { type Game, ipc } from "@/lib/tauri";
 import { useVirtualGrid } from "@/lib/use-virtual-grid";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,7 @@ function GameCard({ game }: { game: Game }) {
           }}
           aria-label={l.details(game.title)}
           className={cn(
-            "block w-full overflow-hidden rounded-[12px] border border-hairline outline-none",
+            "block w-full overflow-hidden rounded-lg border border-hairline outline-none",
             "group-hover:border-hairline-strong",
             "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-canvas",
           )}
@@ -91,7 +92,7 @@ function GameCard({ game }: { game: Game }) {
           {/* Legibility for the overlays on bright covers. */}
           <span
             aria-hidden
-            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[11px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
+            className="pointer-events-none absolute inset-x-px bottom-px h-1/3 rounded-b-[7px] bg-gradient-to-t from-scrim to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"
           />
         </button>
 
@@ -138,7 +139,7 @@ function GameCard({ game }: { game: Game }) {
           {game.title}
         </h3>
         <p className="mt-0.5 flex items-baseline gap-2 text-[12px] text-faint">
-          <span className="min-w-0 flex-1 truncate" title={playtime ?? undefined}>{playtime ? <span className="numeric">{playtime}</span> : l.neverPlayed}</span>
+          <span className="min-w-0 flex-1 truncate" title={playtime ?? undefined}>{playtime ? <span className="numeric"><Figure>{playtime}</Figure></span> : l.neverPlayed}</span>
           {game.playState === "playing" ? <span className="shrink-0 text-muted-foreground">{l.playState.playing}</span> : null}
           {source ? <StoreMark source={source} /> : null}
         </p>

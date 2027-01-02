@@ -12,6 +12,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { SessionClock } from "@/components/game/SessionClock";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Figure } from "@/components/ui/figure";
 import { NoticeStack } from "@/components/ui/notice-stack";
 import { ProgressBar, ShelfStroke } from "@/components/ui/progress-bar";
 import { Switch } from "@/components/ui/switch";
@@ -199,7 +200,7 @@ function Played({ game }: { game: Game }) {
       {total === null ? null : (
         <>
           <dt className="text-muted-foreground">{w.totalTime}</dt>
-          <dd className="numeric truncate text-foreground">{total}</dd>
+          <dd className="numeric truncate text-foreground"><Figure>{total}</Figure></dd>
         </>
       )}
     </dl>
@@ -334,7 +335,7 @@ function WorkText({ work }: { work: PanelWork }) {
             <>
               <span className="numeric flex shrink-0 items-center gap-1 text-foreground">
                 <ArrowDown className="size-3 text-work-download" aria-hidden />
-                {formatSpeed(speed)}
+                <Figure>{formatSpeed(speed)}</Figure>
               </span>
               <span className="truncate">{left ?? word}</span>
             </>

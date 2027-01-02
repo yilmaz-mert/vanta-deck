@@ -6,6 +6,7 @@ import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { ScanBeam } from "@/components/ui/scan-beam";
@@ -88,7 +89,7 @@ function CleanupAction({ cleanable }: { cleanable: number }) {
       className="flex w-full items-center gap-2.5 rounded-lg border border-warning/35 bg-warning/[0.07] px-3 py-2 text-left text-[12px] outline-none transition-colors hover:bg-warning/[0.12] focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="min-w-0 flex-1 truncate text-muted-foreground">
-        <Rich text={s.cleanupHint} values={{ size: <span className="numeric font-medium text-foreground">{formatBytes(cleanable)}</span> }} />
+        <Rich text={s.cleanupHint} values={{ size: <span className="numeric font-medium text-foreground"><Figure>{formatBytes(cleanable)}</Figure></span> }} />
       </span>
       <span className="inline-flex shrink-0 items-center gap-1 font-medium text-warning">
         {s.clean}
@@ -161,7 +162,7 @@ function sortGames(games: GameStorage[], sort: GameSort): GameStorage[] {
 function MiniCover({ path, title }: { path: string | null; title: string }) {
   const src = assetUrl(path);
   return (
-    <span className="grid h-[42px] w-7 shrink-0 place-items-center overflow-hidden rounded-[5px] border border-hairline bg-elevated">
+    <span className="grid h-[42px] w-7 shrink-0 place-items-center overflow-hidden rounded-sm border border-hairline bg-elevated">
       {src ? (
         <img src={src} alt="" width={28} height={42} loading="lazy" decoding="async" draggable={false} className="size-full object-cover" title={title} />
       ) : (
@@ -193,7 +194,7 @@ function GamesPanel({ className }: { className?: string }) {
     <Panel className={className}>
       <PanelHeader
         title={st.gamesTitle}
-        aside={<Segmented label={t.library.sorting} options={st.sorts} value={sort} onChange={setSort} />}
+        aside={<Segmented label={t.library.sortBy} options={st.sorts} value={sort} onChange={setSort} />}
       />
       {games === null ? (
         <p className="px-5 pt-2 pb-5 text-[13px] text-muted-foreground">{st.gamesMeasuring}</p>
@@ -233,7 +234,7 @@ function GamesPanel({ className }: { className?: string }) {
                             {playtime ? (
                               <>
                                 <Dot />
-                                <span className="numeric">{playtime}</span>
+                                <span className="numeric"><Figure>{playtime}</Figure></span>
                               </>
                             ) : null}
                           </p>
@@ -246,7 +247,7 @@ function GamesPanel({ className }: { className?: string }) {
                         <span className="text-faint">{st.noFolder}</span>
                       ) : (
                         <div className="flex items-center gap-2">
-                          <span className="numeric w-[64px] shrink-0 text-foreground">{formatBytes(g.sizeBytes)}</span>
+                          <span className="numeric w-[64px] shrink-0 text-foreground"><Figure>{formatBytes(g.sizeBytes)}</Figure></span>
                           <span aria-hidden className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-track">
                             <span
                               className="block h-full origin-left rounded-full bg-brand/80"
@@ -395,7 +396,7 @@ function FolderPanel({ ref, className }: { ref: RefObject<HTMLElement | null>; c
               <Rich
                 text={st.filesLine}
                 values={{
-                  size: <span className="numeric text-foreground">{formatBytes(scan.totalBytes)}</span>,
+                  size: <span className="numeric text-foreground"><Figure>{formatBytes(scan.totalBytes)}</Figure></span>,
                   count: <span className="tabular-nums">{formatCount(scan.totalFiles)}</span>,
                 }}
               />
@@ -429,7 +430,7 @@ function FolderPanel({ ref, className }: { ref: RefObject<HTMLElement | null>; c
                       <span className="numeric w-[46px] shrink-0 text-right text-[12px] text-muted-foreground">
                         {scan.totalBytes > 0 ? formatPercent(entry.bytes / scan.totalBytes) : "—"}
                       </span>
-                      <span className="numeric w-[68px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(entry.bytes)}</span>
+                      <span className="numeric w-[68px] shrink-0 text-right text-[13px] text-foreground"><Figure>{formatBytes(entry.bytes)}</Figure></span>
                       {entry.isDir ? (
                         <Button size="icon" variant="ghost" aria-label={st.openEntry(entry.name)} title={st.openInExplorer} className="size-7" onClick={() => void open(entry.path)}>
                           <FolderOpen aria-hidden />

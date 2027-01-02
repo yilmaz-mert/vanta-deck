@@ -102,7 +102,7 @@ function Actions({ state }: { state: HardwareState }) {
         text={async () => hardwareDiagnosis(version, state, await ipc.hardware.nextTelemetry(null).catch(() => null))}
         onFail={(e) => notify({ tone: "error", title: s.copyFailed, message: errorMessage(e) })}
       />
-      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="ghost" className="ml-auto text-destructive" disabled={busy !== null} onClick={() => ask({ what: "uninstall" })}>
+      <BusyButton busy={busy === "uninstall"} icon={<Trash2 aria-hidden />} size="sm" variant="quietDanger" className="ml-auto" disabled={busy !== null} onClick={() => ask({ what: "uninstall" })}>
         {s.remove}
       </BusyButton>
     </>

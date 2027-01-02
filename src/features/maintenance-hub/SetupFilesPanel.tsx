@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { attemptDone, formatBytes } from "@/app/library";
 import { refreshCompleted, useTorrents } from "@/app/torrents";
 import { Button } from "@/components/ui/button";
+import { Figure } from "@/components/ui/figure";
 import { Panel, PanelHeader } from "@/components/ui/panel";
 import { RemoveCompletedDialog } from "@/features/torrent";
 import { getT, useT } from "@/i18n";
@@ -27,7 +28,7 @@ export function SetupFilesPanel({ className }: { className?: string }) {
 
   return (
     <Panel className={className}>
-      <PanelHeader title={s.title} aside={total > 0 ? <span className="numeric text-[13px] text-foreground">{formatBytes(total)}</span> : null} />
+      <PanelHeader title={s.title} aside={total > 0 ? <span className="numeric text-[13px] text-foreground"><Figure>{formatBytes(total)}</Figure></span> : null} />
       <p className="max-w-[72ch] px-5 text-[12px] leading-relaxed text-muted-foreground">{completed !== null && items.length === 0 ? s.none : s.intro}</p>
       {items.length > 0 ? (
         <ul className="mt-2 px-2">
@@ -41,7 +42,7 @@ export function SetupFilesPanel({ className }: { className?: string }) {
                   <Rich text={s.installedAt("{folder}")} values={{ folder: <span className="numeric">{item.installed?.folder}</span> }} />
                 </p>
               </div>
-              <span className="numeric w-[72px] shrink-0 text-right text-[13px] text-foreground">{formatBytes(item.totalBytes)}</span>
+              <span className="numeric w-[72px] shrink-0 text-right text-[13px] text-foreground"><Figure>{formatBytes(item.totalBytes)}</Figure></span>
               <Button
                 size="icon"
                 variant="ghost"

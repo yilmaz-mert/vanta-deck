@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cancelSleep, secondsLeft, useSleep } from "@/app/sleep";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { useT } from "@/i18n";
 
@@ -37,7 +38,7 @@ export function SleepHost() {
                 <Moon className="size-5 text-brand" aria-hidden />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground">{t.seconds(left)}</p>
+                <p className="numeric text-[28px] leading-none font-semibold tracking-[-0.02em] text-foreground"><Figure unit={15}>{t.seconds(left)}</Figure></p>
                 <p className="mt-1 text-[13px] text-muted-foreground">{t.after}</p>
               </div>
             </div>

@@ -13,7 +13,7 @@ export function CoverKeyLine({ missing }: { missing: number }) {
     notify({ tone: "info", title: getT().library.coverKey.lineClosed, message: getT().library.coverKey.lineClosedHint });
   };
   return (
-    <section aria-label={t.titles.covers} className="flex items-center gap-3 rounded-[14px] border border-hairline py-2 pr-2 pl-4">
+    <section aria-label={t.titles.covers} className="flex items-center gap-3 rounded-[10px] border border-hairline py-2 pr-2 pl-4">
       <Images className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <p className="min-w-0 flex-1 text-[13px] leading-snug text-pretty text-muted-foreground">
         <span className="font-medium text-foreground">{t.lineMissing(missing)}</span> {t.lineHow}

@@ -79,7 +79,7 @@ Bir değişiklik "bitti" sayılmadan önce `pnpm build`, `cargo check`, `cargo t
 - Sayfalar ve sık açılan kutular `warmView` ile bölünür (`lib/warm-view.tsx`, `features/{shell,library}/views.ts`), yalnızca seyrek açılanlar `React.lazy` ile; `useEffect` içinde veri çekiminde iptal/yarış korunur.
 - Gereksiz `useMemo`/`useCallback` ekleme; ölçülmüş bir sorun yoksa sade kod.
 - Animasyon yalnızca `transform`/`opacity`; `MotionConfig reducedMotion="user"` kökte kalır.
-- Renk/yazı tipi için ham hex değil token utility'leri (`bg-surface`, `border-hairline`, `numeric`…). Sayısal telemetri her zaman `numeric` (JetBrains Mono + tabular-nums).
+- Renk/yazı tipi için ham hex değil token utility'leri (`bg-surface`, `border-hairline`, `numeric`…). Sayısal telemetri her zaman `numeric` (JetBrains Mono + tabular-nums), birimi `Figure` ile arayüz yazısında. Zemini boyayan sınıf (`bg-canvas`, `bg-surface`, `bg-popover`) içindeki kutu ve düğmelerin rengini de belirler: yeni bir zemin bunlardan biriyle boyanır.
 - İlerleme çubuğu yalnızca `components/ui/progress-bar.tsx`; boyut/hız/yüzde/kalan süre yalnızca `lib/format.ts` (dile göre ondalık); indirme sayıları yalnızca `lib/torrent-summary.ts` (`useDownloadSummary`).
 
 ## Güvenlik — pazarlık yok

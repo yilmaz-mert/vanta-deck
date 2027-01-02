@@ -224,6 +224,8 @@ function LimitField({
             if (e.key === "Enter") save();
           }}
           disabled={disabled}
+          aria-invalid={valid ? undefined : true}
+          aria-describedby={valid ? undefined : `${id}-error`}
           className="numeric"
         />
       </Field>

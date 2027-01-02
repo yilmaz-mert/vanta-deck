@@ -1,4 +1,5 @@
 import { type PointerEvent, useId, useState } from "react";
+import { Figure } from "@/components/ui/figure";
 import { formatSpeed } from "@/lib/format";
 import { chartPoints, HISTORY_SECONDS, monotoneAreaPath, monotonePath, niceMax, peaks } from "@/lib/speed-history";
 import type { SpeedSample } from "@/lib/tauri";
@@ -97,8 +98,8 @@ export function SpeedSparkline({
               d={monotonePath(up)}
               fill="none"
               stroke="var(--muted-foreground)"
-              strokeWidth="1.25"
-              strokeOpacity={paused ? 0.35 : 0.8}
+              strokeWidth="1"
+              strokeOpacity={paused ? 0.3 : 0.6}
               strokeLinejoin="round"
               vectorEffect="non-scaling-stroke"
             />
@@ -114,7 +115,7 @@ export function SpeedSparkline({
           </>
         ) : null}
       </svg>
-      {scale ? <span className="numeric pointer-events-none absolute top-0 left-0 text-[11px] text-faint">{formatSpeed(max)}</span> : null}
+      {scale ? <span className="numeric pointer-events-none absolute top-0 left-0 text-[11px] text-faint"><Figure>{formatSpeed(max)}</Figure></span> : null}
 
       {/* The newest sample (an HTML dot: the stretched SVG would make it an ellipse). */}
       {head && hover === null ? (
@@ -143,8 +144,8 @@ export function SpeedSparkline({
             style={{ left: `${xPercent}%` }}
           >
             <span className="block font-sans text-faint">{ago === 0 ? t.common.now : `−${t.common.seconds(ago)}`}</span>
-            <span className="block text-foreground">↓ {formatSpeed(sample.down)}</span>
-            <span className="block text-muted-foreground">↑ {formatSpeed(sample.up)}</span>
+            <span className="block text-foreground">↓ <Figure>{formatSpeed(sample.down)}</Figure></span>
+            <span className="block text-muted-foreground">↑ <Figure>{formatSpeed(sample.up)}</Figure></span>
           </div>
         </div>
       ) : null}

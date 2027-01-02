@@ -1,11 +1,11 @@
-import { ArrowLeft, BadgeCheck, ImageOff, Search } from "lucide-react";
+import { ArrowLeft, BadgeCheck, ImageOff } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { mutateGame } from "@/app/library";
 import { notify } from "@/app/notices";
 import { VantaLoader } from "@/components/brand/VantaLoader";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogFooter } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { SearchField } from "@/components/ui/search-field";
 import { getT, useT } from "@/i18n";
 import { type ArtworkKind, type ArtworkOption, errorMessage, type Game, ipc, type SgdbGame } from "@/lib/tauri";
 import { cn } from "@/lib/utils";
@@ -68,11 +68,7 @@ function GameSearch({
     <>
       <DialogBody className="pt-1">
         <form onSubmit={submit} className="flex gap-2">
-          <label className="relative flex-1">
-            <span className="sr-only">{a.searchSgdb}</span>
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
-            <Input value={term} onChange={(e) => setTerm(e.target.value)} className="pl-9" autoFocus />
-          </label>
+          <SearchField className="flex-1" label={a.searchSgdb} value={term} onChange={setTerm} autoFocus />
           <Button type="submit">{a.search}</Button>
         </form>
         <div className="mt-4 min-h-[200px]">
@@ -172,7 +168,7 @@ function OptionGrid({
                   onClick={() => void apply(option)}
                   aria-label={a.pickSize(option.width, option.height)}
                   className={cn(
-                    "relative block w-full overflow-hidden rounded-[10px] border border-hairline bg-canvas outline-none",
+                    "relative block w-full overflow-hidden rounded-md border border-hairline bg-canvas outline-none",
                     "hover:border-brand focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait",
                     ASPECT[kind],
                   )}

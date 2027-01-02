@@ -10,6 +10,7 @@ import { GameCover } from "@/components/game/GameCover";
 import { Button } from "@/components/ui/button";
 import { AllNames, DeleteLabel, DeleteList, DeleteNote, DeleteRow, KeepFiles, KeptLine } from "@/components/ui/delete-parts";
 import { Dialog, DialogBody, DialogContent, DialogFooter } from "@/components/ui/dialog";
+import { Figure } from "@/components/ui/figure";
 import { setupsOf } from "@/features/torrent/library-game";
 import { formatCount, getT, useT } from "@/i18n";
 import { isActivePhase } from "@/lib/cloud-sync";
@@ -500,7 +501,7 @@ function WaitNote({ plan, saves, was }: Pick<ViewProps, "plan" | "saves" | "was"
       <DeleteNote
         mark={busy}
         title={saves.backingUp ? h.backup : h.saves}
-        action={saves.backingUp && saves.progress !== null ? <span className="numeric shrink-0 text-[13px] text-foreground">{formatPercent(saves.progress)}</span> : undefined}
+        action={saves.backingUp && saves.progress !== null ? <span className="numeric shrink-0 text-[13px] text-foreground"><Figure>{formatPercent(saves.progress)}</Figure></span> : undefined}
       >
         {h.backupNote}
       </DeleteNote>
@@ -694,7 +695,8 @@ function ByOthers(props: ViewProps & { way: "steam" | "own" | "windows"; kept: b
           <Button variant="ghost" onClick={closeUninstall}>
             {working ? t.common.close : t.common.cancel}
           </Button>
-          <Button variant="primary" disabled={!settled || working !== null || plan?.waitsFor != null || saves.backingUp} onClick={() => onStart(withSetups ? offered : [])}>
+          {/* While the saves are not safe yet, backing them up is the one filled button. */}
+          <Button variant={saves.advice === "insideUnsaved" && saves.canBackUp && working === null ? "secondary" : "primary"} disabled={!settled || working !== null || plan?.waitsFor != null || saves.backingUp} onClick={() => onStart(withSetups ? offered : [])}>
             <Icon />
             {w.open}
           </Button>
