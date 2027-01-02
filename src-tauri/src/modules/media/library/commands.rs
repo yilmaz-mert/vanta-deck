@@ -79,9 +79,10 @@ pub fn media_scan_cancel(library: State<'_, Library>, token: String) {
 }
 
 /// What the user chose of it comes into the list, and the folder is read from now on.
+/// `anime`: whether what lies in it is anime.
 #[tauri::command]
-pub async fn media_scan_add(library: State<'_, Library>, token: String, groups: Vec<usize>) -> AppResult<ScanAdded> {
-    library.add_found(token, groups).await
+pub async fn media_scan_add(library: State<'_, Library>, token: String, groups: Vec<usize>, anime: bool) -> AppResult<ScanAdded> {
+    library.add_found(token, groups, anime).await
 }
 
 /// A title leaves the list, or comes back; its files stay.

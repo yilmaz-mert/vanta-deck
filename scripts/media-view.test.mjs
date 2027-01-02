@@ -14,7 +14,7 @@ const seen = (n, o = {}) => episode(n, [version(`e${n}`, { watched: true })], o)
 const here = (n, o = {}) => episode(n, [version(`e${n}`)], o);
 const season = (episodes, number = 1) => ({ number, episodes });
 const page = (seasons, next, o = {}) => ({ card: card({ kind: "series", upNext: next === null ? null : up(1, 1, null, next), ...o }), seasons, versions: [], unplaced: [], extras: [], why: null });
-const filter = (o) => ({ query: "", kind: "all", time: 0, sort: "name", unseen: false, ...o });
+const filter = (o) => ({ query: "", asks: false, time: 0, sort: "name", unseen: false, ...o });
 const names = (titles) => titles.map((t) => t.name);
 const tr = () => (setLocale("tr"), getT());
 const en = () => (setLocale("en"), getT());
@@ -43,6 +43,17 @@ test("without what was seen: one begun again stays", () => {
   assert.deepEqual(names(view.pick(titles, filter({ unseen: false }))), ["A", "B", "C"]);
 });
 
+test("anime has its own tab, its films too, and only Hepsi has everything", () => {
+  const titles = [card({ name: "film" }), card({ name: "series", kind: "series" }), card({ name: "anime", kind: "series", anime: true }), card({ name: "anime film", anime: true })];
+  const held = Object.fromEntries(view.TABS.map((tab) => [tab, names(view.ofTab(titles, tab))]));
+  assert.deepEqual(held, { all: ["film", "series", "anime", "anime film"], film: ["film"], series: ["series"], anime: ["anime", "anime film"] });
+});
+
+test("a question is shown though its title was seen", () => {
+  const titles = [card({ name: "A" }), card({ name: "B", watched: true, ask: "episode" }), card({ name: "C", ask: "sameFilm", anime: true })];
+  assert.deepEqual(names(view.pick(titles, filter({ asks: true, unseen: true }))), ["B", "C"]);
+});
+
 test("only a title that can open nothing waits for its drive", () => {
   const away = { state: "away", upNext: null };
   assert.equal(view.waitsForDrive([card(away), card({ ...away, state: "gone" }), card({ state: "away" }), card()]), 1);
@@ -58,10 +69,12 @@ test("a folder: what is called like a film is ticked, what was left out before i
   assert.deepEqual([...some].sort(), [0, 1, 2]);
   assert.deepEqual([...withAll(some, sure, false)], [2], "what is not among them stays");
   assert.deepEqual([...first], [0], "nothing is changed in place");
-  assert.equal(addAction({ reads: false, groups }, 0), "folder");
-  assert.equal(addAction({ reads: true, groups }, 0), "leave", "or the next read brings it in");
-  assert.equal(addAction({ reads: true, groups: groups.slice(1) }, 0), "none");
-  assert.equal(addAction({ reads: true, groups }, 1), "titles");
+  assert.equal(addAction({ reads: false, groups }, 0, false), "folder");
+  assert.equal(addAction({ reads: false, groups }, 0, true), "folder");
+  assert.equal(addAction({ reads: true, groups }, 0, true), "leave", "or the next read brings it in");
+  assert.equal(addAction({ reads: true, groups: groups.slice(1) }, 0, false), "none");
+  assert.equal(addAction({ reads: true, groups: groups.slice(1) }, 0, true), "said", "what the folder is can be said at any time");
+  assert.equal(addAction({ reads: true, groups }, 1, true), "titles");
 });
 
 test("a series stays in the row on top between two episodes", () => {

@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::anime;
 use super::group::{Called, Standing, group, told};
 use super::model::{FilePlace, Kind, MediaList, MediaRoot, MediaScan, PlaceTo, ScanAdded, ScanGroup, ScanSeen, TitleFacts, TitlePage, VersionState};
-use super::repo::{self, FileRow, Name, Pack, Root, Title};
+use super::repo::{self, AnimeFolder, FileRow, Name, Pack, Root, Title};
 use super::scan::{self, Bundle, Group, Known, New, Sorted, base_of, rest_of};
 use super::sync::{FOUND, Look, plan};
 use super::view::{self, Now};
@@ -433,11 +434,12 @@ impl Library {
     /// The folders that are read, the film folder first.
     pub async fn roots(&self) -> AppResult<Vec<MediaRoot>> {
         self.blocking(|library| {
-            let added: HashMap<i64, i64> = library.0.db.run_blocking(|c| repo::roots(c))?.into_iter().map(|root| (root.id, root.added_at)).collect();
+            let (roots, anime) = library.0.db.run_blocking(|c| Ok((repo::roots(c)?, repo::anime_folders(c)?)))?;
+            let added: HashMap<i64, i64> = roots.into_iter().map(|root| (root.id, root.added_at)).collect();
             let unknown = library.live().unknown.clone();
             let folders = library.folders()?.into_iter();
             Ok(folders
-                .map(|(id, path)| MediaRoot { id, added_at: id.and_then(|id| added.get(&id).copied()), unknown: unknown.get(&path).copied(), missing: !path.is_dir(), path: path.to_string_lossy().into_owned() })
+                .map(|(id, path)| MediaRoot { id, added_at: id.and_then(|id| added.get(&id).copied()), unknown: unknown.get(&path).copied(), missing: !path.is_dir(), anime: anime::holds(&path, &anime), anime_below: anime::below(&path, &anime), path: path.to_string_lossy().into_owned() })
                 .collect())
         })
         .await
@@ -497,7 +499,9 @@ impl Library {
                 bytes: group.bytes(),
                 folder: scan::common(group.bundles.iter().map(|bundle| bundle.home.as_str())),
             });
-            let answer = MediaScan { groups: groups.collect(), known: sorted.known, discs: walk.discs, cut: walk.cut, reads: covering(&root, library.folders()?.iter()).is_some(), token: token.clone() };
+            let folders = library.folders()?;
+            let anime = anime::holds(&spelled(&root, &folders), &library.0.db.run_blocking(|c| repo::anime_folders(c))?);
+            let answer = MediaScan { groups: groups.collect(), known: sorted.known, discs: walk.discs, cut: walk.cut, reads: covering(&root, folders.iter()).is_some(), anime, token: token.clone() };
             let mut live = library.live();
             if live.scan.as_deref() != Some(token.as_str()) {
                 return Err(AppError::Cancelled);
@@ -530,8 +534,8 @@ impl Library {
 
     /// `chosen`: the titles that come into the list. Those that are called like
     /// a film and were not chosen are not asked about again. The folder is read
-    /// from now on.
-    pub async fn add_found(&self, token: String, chosen: Vec<usize>) -> AppResult<ScanAdded> {
+    /// from now on. `anime`: whether what lies in it is anime.
+    pub async fn add_found(&self, token: String, chosen: Vec<usize>, anime: bool) -> AppResult<ScanAdded> {
         let added = self
             .blocking(move |library| {
                 let found = {
@@ -543,7 +547,7 @@ impl Library {
                     live.found.take().ok_or_else(|| AppError::NotFound("Tarama".into()))?
                 };
                 let chosen: HashSet<usize> = chosen.into_iter().collect();
-                let added = match library.write_found(&found, &chosen) {
+                let added = match library.write_found(&found, &chosen, anime) {
                     Ok(added) => added,
                     // Still there for another try, unless another folder is looked at by now.
                     Err(e) => {
@@ -564,8 +568,13 @@ impl Library {
         Ok(added)
     }
 
-    fn write_found(&self, found: &Found, chosen: &HashSet<usize>) -> AppResult<ScanAdded> {
+    fn write_found(&self, found: &Found, chosen: &HashSet<usize>, anime: bool) -> AppResult<ScanAdded> {
         let folders = self.folders()?;
+        self.0.db.run_blocking(|c| {
+            let tx = c.transaction()?;
+            anime::say(&tx, &spelled(&found.root, &folders), anime)?;
+            Ok(tx.commit()?)
+        })?;
         let root = match covering(&found.root, folders.iter()) {
             Some(root) => root,
             None => Some(self.0.db.run_blocking(|c| {
@@ -597,7 +606,8 @@ impl Library {
     // ── Showing ───────────────────────────────────────────────────────────
 
     fn with_now<T>(&self, show: impl FnOnce(&repo::Kept, &Now<'_>) -> T) -> AppResult<T> {
-        let kept = self.0.db.run_blocking(|c| repo::kept(c))?;
+        let (mut kept, folders) = self.0.db.run_blocking(|c| Ok((repo::kept(c)?, repo::anime_folders(c)?)))?;
+        anime::by_folder(&mut kept, &folders);
         let videos: Vec<String> = kept.files.iter().filter(|file| file.role == PlayRole::Video).map(|file| file.id.clone()).collect();
         let places = self.0.places.places(&videos)?;
         let (ready, states) = {
@@ -653,9 +663,15 @@ impl Library {
                 && is_that(&repo::title(c, &other)?, &called)
             {
                 repo::merge(c, &id, &other)?;
+                if let Some(anime) = facts.anime {
+                    repo::decide_anime(c, &other, anime)?;
+                }
                 return Ok(other);
             }
-            repo::decide_title(c, &Title { kind: facts.kind, anime: facts.anime, name, year, ..title })?;
+            repo::decide_title(c, &Title { kind: facts.kind, name, year, ..title })?;
+            if let Some(anime) = facts.anime {
+                repo::decide_anime(c, &id, anime)?;
+            }
             repo::add_name(c, &called, true)?;
             Ok(id)
         })
@@ -708,10 +724,13 @@ impl Library {
                     match known.filter(|known| is_that(known, &called)) {
                         Some(known) => known,
                         None => {
-                            let title = Title { id: called.title.clone(), kind: *kind, anime: false, name, year, by_user: true, added_at: now };
+                            let title = Title { id: called.title.clone(), kind: *kind, anime: false, anime_by_user: false, name, year, by_user: true, added_at: now };
                             repo::add_title(c, &title)?;
                             // Unless files of this name belong to another one, as somebody wanted.
                             repo::add_name(c, &called, true)?;
+                            if let Some(before) = &this.file.title {
+                                repo::carry_anime(c, before, &title.id)?;
+                            }
                             title
                         }
                     }
@@ -730,7 +749,13 @@ impl Library {
                 repo::decide_name(c, &Name { key, kind, year, title: to.id.clone() })?;
             }
             for title in left.into_iter().filter(|title| *title != to.id) {
-                repo::drop_if_empty(c, title)?;
+                if repo::is_empty(c, title)? {
+                    // All of it went there: as good as a merge, unless it is only an extra now.
+                    if !place.extra {
+                        repo::carry_anime(c, title, &to.id)?;
+                    }
+                    repo::drop_title(c, title)?;
+                }
             }
             Ok(to.id)
         })
@@ -823,6 +848,13 @@ fn is_in(folder: &Path, around: &Path) -> bool {
 /// The folder that is read already and holds `path`; inside, its row.
 fn covering<'a>(path: &Path, folders: impl Iterator<Item = &'a Folder>) -> Option<Option<i64>> {
     folders.filter(|(_, folder)| is_in(path, folder)).map(|(id, _)| *id).next()
+}
+
+/// `path` as the files the library knows in there are spelled: a folder can be
+/// picked by another way to it.
+fn spelled(path: &Path, folders: &[Folder]) -> PathBuf {
+    let place = resolved_or_gone(path);
+    folders.iter().find_map(|(_, folder)| followed(&place, &resolved_or_gone(folder), folder)).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// What was found somewhere else once and lies in `folder` now goes with it
@@ -952,7 +984,7 @@ impl Shelf for Library {
 
     fn moved(&self, from: &Path, to: &Path) {
         let done = self.0.db.run_blocking(|c| {
-            let (kept, left, roots) = (repo::kept(c)?, repo::left_out(c)?, repo::roots(c)?);
+            let (kept, left, roots, anime) = (repo::kept(c)?, repo::left_out(c)?, repo::roots(c)?, repo::anime_folders(c)?);
             let tx = c.transaction()?;
             for file in kept.files {
                 if let Some(path) = followed(&file.path, from, to) {
@@ -967,6 +999,12 @@ impl Shelf for Library {
             for root in roots {
                 if let Some(path) = followed(&root.path, from, to) {
                     repo::put_root(&tx, &Root { path, ..root })?;
+                }
+            }
+            for AnimeFolder { path: before, anime } in anime {
+                if let Some(path) = followed(&before, from, to) {
+                    repo::put_anime_folder(&tx, &before, None)?;
+                    repo::put_anime_folder(&tx, &path, Some(anime))?;
                 }
             }
             Ok(tx.commit()?)

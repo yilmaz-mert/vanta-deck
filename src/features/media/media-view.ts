@@ -1,6 +1,6 @@
 /**
  * What the films' page shows and in which order. Pure: also run by `pnpm test`.
- * - `pick`: search, kind, time and order over the list; `counts`: the kinds there are.
+ * - `ofTab`, `pick`: what a tab holds, and search, time and order over it.
  * - `goingOn`: what was begun, for the row on top; `endsAt`: when it would be over.
  * - `cardLine`: the line under a poster; `watchLabel`: the filled button of a title's page.
  * - `season…`, `strip`: how a season stands, in numbers and as one stroke.
@@ -10,8 +10,8 @@ import { fold } from "../../lib/fold.ts";
 import { formatEta } from "../../lib/format.ts";
 import type { Season, TitleCard, TitleEpisode, TitlePage, Version, Watchable } from "../../lib/tauri.ts";
 
-export const KINDS = ["all", "film", "series", "anime", "asks"] as const;
-export type KindFilter = (typeof KINDS)[number];
+export const TABS = ["all", "film", "series", "anime"] as const;
+export type MediaTab = (typeof TABS)[number];
 export const SORTS = ["recent", "added", "name", "length"] as const;
 export type MediaSort = (typeof SORTS)[number];
 /** Minutes; `0`: any length. */
@@ -20,21 +20,16 @@ export type TimeLimit = (typeof TIMES)[number];
 
 export interface Filter {
   query: string;
-  kind: KindFilter;
+  /** What only the user can settle, instead of what the tab holds. */
+  asks: boolean;
   time: TimeLimit;
   sort: MediaSort;
   /** Without what was seen to the end. */
   unseen: boolean;
 }
 
-const ofKind = (title: TitleCard, kind: KindFilter): boolean =>
-  kind === "all" || (kind === "asks" ? title.ask !== null : kind === "anime" ? title.anime : !title.anime && title.kind === kind);
-
-/** The kinds worth a choice: none while everything is of one kind. */
-export function counts(titles: readonly TitleCard[]): { kind: KindFilter; count: number }[] {
-  const found = KINDS.map((kind) => ({ kind, count: titles.filter((t) => ofKind(t, kind)).length })).filter((k) => k.count > 0);
-  return found.some((k) => k.kind !== "all" && k.count < titles.length) ? found : [];
-}
+/** Anime has a tab of its own, its films too: the other two are without it. */
+export const ofTab = (titles: readonly TitleCard[], tab: MediaTab): TitleCard[] => titles.filter((t) => tab === "all" || (tab === "anime" ? t.anime : !t.anime && t.kind === tab));
 
 /** Seen to the end, and not begun again. */
 export const isSeen = (title: Pick<TitleCard, "watched" | "goesOn">): boolean => title.watched && !title.goesOn;
@@ -43,11 +38,12 @@ export const isSeen = (title: Pick<TitleCard, "watched" | "goesOn">): boolean =>
 const touched = (title: TitleCard): number => Math.max(title.seenAt ?? 0, title.addedAt);
 
 /** With a time picked: what fits and was not seen comes first, then what was; what has no known length stays, last. */
-export function pick(titles: readonly TitleCard[], { query, kind, time, sort, unseen }: Filter): TitleCard[] {
+export function pick(titles: readonly TitleCard[], { query, asks, time, sort, unseen }: Filter): TitleCard[] {
   const needle = fold(query.trim());
   const secs = time * 60;
   const found = titles.filter(
-    (t) => ofKind(t, kind) && !(unseen && isSeen(t)) && (needle === "" || [t.name, ...t.names].some((name) => fold(name).includes(needle))) && (secs === 0 || (t.upNext !== null && (t.left === null || t.left <= secs))),
+    // A question is worth an answer, seen or not.
+    (t) => (asks ? t.ask !== null : !(unseen && isSeen(t))) && (needle === "" || [t.name, ...t.names].some((name) => fold(name).includes(needle))) && (secs === 0 || (t.upNext !== null && (t.left === null || t.left <= secs))),
   );
   const names = collator({ numeric: true, sensitivity: "base" });
   const byName = (a: TitleCard, b: TitleCard) => names.compare(a.name, b.name);

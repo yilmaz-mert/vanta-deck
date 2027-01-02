@@ -97,6 +97,10 @@ pub struct MediaRoot {
     pub unknown: Option<usize>,
     /// It is not there now: its drive is away, or it was deleted.
     pub missing: bool,
+    /// Somebody said that what lies in it is anime.
+    pub anime: bool,
+    /// Folders in it that somebody said that of, as they are written from there.
+    pub anime_below: Vec<String>,
 }
 
 /// One title that was found in a folder and is not in the list.
@@ -131,6 +135,8 @@ pub struct MediaScan {
     pub cut: bool,
     /// The library reads this folder already.
     pub reads: bool,
+    /// Somebody said that what lies in it is anime.
+    pub anime: bool,
 }
 
 /// How far the look through a folder is.
@@ -258,7 +264,8 @@ pub struct TitleFacts {
     pub name: String,
     pub year: Option<u32>,
     pub kind: Kind,
-    pub anime: bool,
+    /// `None`: nobody touched that; the folder its files lie in says it.
+    pub anime: Option<bool>,
 }
 
 /// Where a file belongs.

@@ -14,9 +14,9 @@ export function withAll(chosen: ReadonlySet<number>, groups: readonly ScanGroup[
   return next;
 }
 
-/** What the filled button does: add titles, add only the folder, say that none of what would come by itself is wanted, or nothing yet. */
-export function addAction({ reads, groups }: Pick<MediaScan, "reads" | "groups">, chosen: number): "titles" | "folder" | "leave" | "none" {
+/** What the filled button does: add titles, add only the folder, say that none of what would come by itself is wanted, keep only what was said of the folder (`said`), or nothing yet. */
+export function addAction({ reads, groups }: Pick<MediaScan, "reads" | "groups">, chosen: number, said: boolean): "titles" | "folder" | "leave" | "said" | "none" {
   if (chosen > 0) return "titles";
   if (!reads) return "folder";
-  return startChosen(groups).size > 0 ? "leave" : "none";
+  return startChosen(groups).size > 0 ? "leave" : said ? "said" : "none";
 }

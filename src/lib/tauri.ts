@@ -1224,6 +1224,10 @@ export interface MediaRoot {
   unknown: number | null;
   /** It is not there now. */
   missing: boolean;
+  /** The user said that what lies in it is anime. */
+  anime: boolean;
+  /** Folders in it the user said that of, as they are written from there. */
+  animeBelow: string[];
 }
 
 /** `model::ScanGroup`: a title that was found in a folder and is not in the list. */
@@ -1254,6 +1258,8 @@ export interface MediaScan {
   cut: boolean;
   /** The folder is read already. */
   reads: boolean;
+  /** The user said that what lies in it is anime. */
+  anime: boolean;
 }
 
 /** `model::ScanSeen`. */
@@ -1358,12 +1364,13 @@ export interface TitlePage {
   why: VersionWhy | null;
 }
 
-/** `model::Renamed`: what the user says a title is. */
+/** `model::TitleFacts`: what the user says a title is. */
 export interface TitleFacts {
   name: string;
   year: number | null;
   kind: TitleKind;
-  anime: boolean;
+  /** `null`: the user did not touch that; the folder its files lie in says it. */
+  anime: boolean | null;
 }
 
 /** `model::Place`: where a file belongs. */
@@ -2686,7 +2693,7 @@ interface Commands {
   media_root_remove: { args: { id: number }; result: MediaRoot[] };
   media_scan: { args: { path: string; token: string }; result: MediaScan };
   media_scan_cancel: { args: { token: string }; result: null };
-  media_scan_add: { args: { token: string; groups: number[] }; result: ScanAdded };
+  media_scan_add: { args: { token: string; groups: number[]; anime: boolean }; result: ScanAdded };
   media_leave_out: { args: { id: string; out: boolean }; result: null };
   player_state: { args: NoArgs; result: PlayerState };
   player_install: { args: NoArgs; result: null };
@@ -3245,7 +3252,7 @@ export const ipc = {
     /** Ends the look, or forgets what it found. */
     cancelScan: (token: string) => call("media_scan_cancel", { token }),
     /** Takes the chosen titles in; the folder is read from now on, also without any. */
-    addFound: (token: string, groups: number[]) => call("media_scan_add", { token, groups }),
+    addFound: (token: string, groups: number[], anime: boolean) => call("media_scan_add", { token, groups, anime }),
     /** A title leaves the list though its files stay, or comes back. */
     leaveOut: (id: string, out: boolean) => call("media_leave_out", { id, out }),
   },

@@ -155,7 +155,7 @@ pub fn group(kept: &Kept, now: i64, mut new_id: impl FnMut() -> String) -> Group
                 let id = new_id();
                 let name = Name { key: called.key, kind: called.kind, year: called.year, title: id.clone() };
                 names.push(name.clone());
-                let title = Title { id: id.clone(), kind: called.kind, anime: false, name: told.named.title.clone(), year: called.year, by_user: false, added_at: now };
+                let title = Title { id: id.clone(), kind: called.kind, anime: false, anime_by_user: false, name: told.named.title.clone(), year: called.year, by_user: false, added_at: now };
                 grouped.titles.push((title, name));
                 id
             });
@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn a_name_somebody_gave_a_place_keeps_it() {
         let mut kept = library(&[("a", "x", &["Show.S01E01.mkv"])]);
-        kept.titles.push(Title { id: "mine".into(), kind: Kind::Series, anime: true, name: "Gösteri".into(), year: Some(2001), by_user: true, added_at: 0 });
+        kept.titles.push(Title { id: "mine".into(), kind: Kind::Series, anime: true, anime_by_user: true, name: "Gösteri".into(), year: Some(2001), by_user: true, added_at: 0 });
         kept.names.push(Name { key: "show".into(), kind: Kind::Series, year: None, title: "mine".into() });
         assert_eq!(apply(&mut kept), 0);
         assert_eq!(shown(&kept), ["Gösteri 2001"]);

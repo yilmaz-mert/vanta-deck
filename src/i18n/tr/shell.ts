@@ -6,7 +6,7 @@ export const shell = {
     "cloud-save": "Cloud Save",
     catalog: "Oyun Kataloğu",
     downloads: "İndirmeler",
-    media: "Filmler & Diziler",
+    media: "Film, Dizi, Anime",
     hardware: "Donanım & Fanlar",
     network: "Ağ",
     maintenance: "Bakım & Otomasyon",

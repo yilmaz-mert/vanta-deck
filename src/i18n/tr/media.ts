@@ -9,11 +9,11 @@ const object = (n: number): string => {
 };
 
 export const media = {
-  search: "Film ya da dizi ara",
+  tabs: { label: "Film, dizi, anime", all: "Hepsi", film: "Filmler", series: "Diziler", anime: "Anime" },
+  search: "Film, dizi ya da anime ara",
   count: "{count} yapım",
   found: (n: number) => `${n} yapım`,
   list: "Filmler ve diziler",
-  kinds: { label: "Tür", all: "Hepsi", film: "Filmler", series: "Diziler", anime: "Anime", asks: "Sorulacaklar" },
   sorting: "Sıralama",
   sorts: { recent: "Son izlenen", added: "Son eklenen", name: "Ada göre", length: "Kısadan uzuna" },
   time: {
@@ -48,13 +48,19 @@ export const media = {
     body: "İndirdiğin filmler ve diziler, daha inerken bile, kendiliğinden burada görünür. Bilgisayarında duranlar için klasörünü ekle; dosyalar yerinde kalır.",
     downloads: "İndirmeler'i aç",
   },
+  /** A tab that holds nothing, while the others may. */
+  noneOf: {
+    film: { title: "Henüz film yok", body: "İndirdiğin ve klasörlerinde duran filmler kendiliğinden burada görünür; anime filmleri Anime sekmesindedir." },
+    series: { title: "Henüz dizi yok", body: "İndirdiğin ve klasörlerinde duran diziler kendiliğinden burada görünür; animeler Anime sekmesindedir." },
+    anime: { title: "Henüz anime yok", body: "Anime klasörünü eklerken «Bu klasördekiler anime»yi aç. Listede duran bir yapım için sayfasındaki «Düzelt»i kullan." },
+  },
   reading: { title: "İndirmeler okunuyor", body: "Filmlerin birazdan burada olur." },
   /** The downloads take long to be read, or never are. */
   waiting: { title: "İndirmeler henüz okunamadı", body: "Listesi gelince filmlerin burada görünür." },
   offline: { title: "Uygulama penceresi gerekli", body: "Filmler yalnızca Vanta Deck penceresinde listelenir." },
-  noMatch: { title: "Eşleşen yapım yok", search: (query: string) => `«${query}» ile eşleşen bir film ya da dizi yok.`, time: "Bu süreye sığan bir şey yok.", kind: "Bu türde bir şey yok.", seen: "Buradakilerin hepsi izlendi, izlenenler de gizli.", clear: "Süzgeçleri temizle" },
+  noMatch: { title: "Eşleşen yapım yok", search: (query: string) => `«${query}» ile eşleşen bir yapım yok.`, searchTab: (query: string) => `Bu sekmede «${query}» ile eşleşen bir yapım yok.`, elsewhere: (n: number) => `Hepsi'nde göster · ${n}`, time: "Bu süreye sığan bir şey yok.", seen: "Buradakilerin hepsi izlendi, izlenenler de gizli.", clear: "Süzgeçleri temizle" },
   page: {
-    back: "Filmler & Diziler",
+    back: "Film, Dizi, Anime",
     notFound: "Bu yapım artık listede değil",
     notFoundBody: "Dosyaları silinmiş, klasörü film klasörlerinden kaldırılmış ya da başka bir yapımla birleştirilmiş olabilir.",
     kind: { film: "Film", series: "Dizi", anime: "Anime", animeFilm: "Anime filmi" },
@@ -139,7 +145,7 @@ export const media = {
     kind: "Tür",
     kinds: { film: "Film", series: "Dizi" },
     anime: "Anime",
-    animeHint: "Anime süzgecinde görünür.",
+    animeHint: "Anime sekmesinde görünür.",
     merge: "Başka bir yapımla birleştir",
     mergeHint: "Dosyaları ona geçer, bu yapım listeden kalkar.",
     apart: "Ayrı kalsın",
@@ -181,6 +187,10 @@ export const media = {
     noneAdd: "Klasörü yine de ekleyebilirsin: buraya sonradan gelen filmler kendiliğinden listeye girer.",
     noneReads: "Bu klasör zaten ekli: buraya gelen filmler kendiliğinden listeye girer.",
     other: "Başka klasör seç",
+    anime: "Bu klasördekiler anime",
+    animeHint: "Sonradan gelenler de Anime sekmesinde görünür.",
+    animeOn: "Bu klasör artık anime sayılıyor",
+    animeOff: "Bu klasör artık anime sayılmıyor",
     untouched: "Dosyalar yerinde kalır. Bu klasöre sonradan gelenler kendiliğinden eklenir.",
     add: (n: number) => `${n} yapımı ekle`,
     onlyFolder: "Yalnızca klasörü ekle",
@@ -198,6 +208,8 @@ export const media = {
     title: "Film klasörleri",
     hint: "Bu klasörlere gelen filmler ve diziler kendiliğinden listeye girer. Dosyalar yerinde kalır.",
     own: "İndirmelerin film klasörü",
+    anime: "İçindekiler anime",
+    animeBelow: (names: string) => `İçinde anime: ${names}`,
     change: "Değiştir",
     missing: "Şu an bulunamıyor",
     unknown: (n: number) => `${n} videonun adından ne olduğu anlaşılmadı, eklenmedi`,
@@ -211,5 +223,5 @@ export const media = {
     removedHint: "Filmleri listeden çıktı, dosyaları yerinde. Yeniden eklersen kaldığın yerler de geri gelir.",
   },
   notices: { leftOut: (name: string) => `«${name}» listeden çıkarıldı`, filesStay: "Dosyaları yerinde kalır.", undo: "Geri al", fixFailed: "Değişiklik kaydedilemedi", revealFailed: "Klasör açılamadı", listFailed: "Filmler okunamadı" },
-  commands: { group: "Filmler & Diziler", open: (name: string) => `Aç: ${name}`, watch: (name: string) => `İzle: ${name}`, openKeywords: ["film", "dizi", "detay"], watchKeywords: ["film", "dizi", "oynat", "devam"] },
+  commands: { group: "Film, Dizi, Anime", open: (name: string) => `Aç: ${name}`, watch: (name: string) => `İzle: ${name}`, openKeywords: ["film", "dizi", "anime", "detay"], watchKeywords: ["film", "dizi", "anime", "oynat", "devam"] },
 };

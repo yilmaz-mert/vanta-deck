@@ -21,7 +21,7 @@ export function GoOnRow({ titles, now }: { titles: readonly TitleCard[]; now: nu
   const begun = goingOn(titles);
   if (begun.length === 0) return null;
   return (
-    <Panel aria-label={t.title} className="mt-6 pt-4 pb-5">
+    <Panel aria-label={t.title} className="mb-6 pt-4 pb-5">
       <h2 className="px-5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{t.title}</h2>
       <ul className="mt-3 flex">
         {begun.map((title, i) => (

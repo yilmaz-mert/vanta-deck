@@ -281,7 +281,7 @@ fn in_season(to: &str, episode: Option<u32>, alike: bool) -> FilePlace {
 }
 
 pub(super) fn facts(name: &str, year: Option<u32>, kind: Kind) -> TitleFacts {
-    TitleFacts { name: name.into(), year, kind, anime: false }
+    TitleFacts { name: name.into(), year, kind, anime: None }
 }
 
 #[tokio::test]
@@ -493,7 +493,7 @@ async fn nothing_that_runs_by_itself_changes_what_somebody_said() -> AppResult<(
     bench.look().await;
     let show = bench.page("Show").await?;
     assert_eq!((show.card.ask, show.unplaced.len()), (Some(Ask::Episode), 1));
-    bench.library.rename(show.card.id.clone(), TitleFacts { anime: true, ..facts("  Benim   Dizim ", Some(2020), Kind::Series) }).await?;
+    bench.library.rename(show.card.id.clone(), TitleFacts { anime: Some(true), ..facts("  Benim   Dizim ", Some(2020), Kind::Series) }).await?;
     let placed = bench.library.place(id_of("aa", "Show - Last Night.mkv"), in_season(&show.card.id, Some(7), false)).await?;
     assert_eq!(placed, show.card.id);
 
@@ -536,6 +536,57 @@ async fn two_entries_become_one() -> AppResult<()> {
     for name in ["", "  ", "!?"] {
         assert!(bench.library.rename(dune.clone(), facts(name, None, Kind::Film)).await.is_err());
     }
+    bench.end()
+}
+
+#[tokio::test]
+async fn what_somebody_calls_an_anime_stays_one() -> AppResult<()> {
+    let bench = Bench::new()?;
+    bench.downloads(&[("aa", "Show", &["Show.S01E01.mkv"]), ("bb", "Shw", &["Shw.S01E02.mkv"]), ("cc", "Third", &["Third.S01E03.mkv"])])?;
+    bench.look().await;
+    let (show, other, third) = (bench.page("Show").await?.card, bench.page("Shw").await?.card, bench.page("Third").await?.card);
+    assert!(!show.anime);
+    let called = |name: &str, anime| TitleFacts { anime, ..facts(name, None, Kind::Series) };
+    bench.library.rename(show.id.clone(), called("Show", Some(true))).await?;
+    bench.library.rename(show.id.clone(), called("Show Again", None)).await?;
+    bench.look().await;
+    assert!(bench.page("Show Again").await?.card.anime, "another name says nothing of that");
+
+    // It goes along into an entry nobody said that of, and into no other.
+    assert_eq!(bench.library.merge(show.id, other.id.clone()).await?, other.id);
+    assert!(bench.page("Shw").await?.card.anime);
+    bench.library.rename(third.id.clone(), called("Third", Some(false))).await?;
+    bench.library.merge(other.id, third.id.clone()).await?;
+    bench.look().await;
+    assert!(!bench.library.title(third.id).await?.card.anime, "somebody said so of this one");
+    bench.end()
+}
+
+#[tokio::test]
+async fn what_was_called_an_anime_goes_along_with_its_files() -> AppResult<()> {
+    let bench = Bench::new()?;
+    bench.downloads(&[("aa", "Shw", &["Shw.S01E01.mkv", "Shw.S01E02.mkv"]), ("bb", "Show", &["Show.S01E03.mkv"])])?;
+    bench.look().await;
+    let (other, show) = (bench.page("Shw").await?.card.id, bench.page("Show").await?.card.id);
+    bench.library.rename(other, TitleFacts { anime: Some(true), ..facts("Shw", None, Kind::Series) }).await?;
+    let fresh = FilePlace { to: PlaceTo::New { name: "Shw Film".into(), year: None, title: Kind::Film }, season: None, episode: None, extra: false, alike: false };
+    let film = bench.library.place(id_of("aa", "Shw.S01E02.mkv"), fresh).await?;
+    assert!(bench.library.title(film).await?.card.anime, "a title of its own, out of an anime");
+    assert!(!bench.library.title(show.clone()).await?.card.anime);
+    bench.library.place(id_of("aa", "Shw.S01E01.mkv"), in_season(&show, Some(1), false)).await?;
+    assert!(bench.library.title(show).await?.card.anime, "all of the other one is here now");
+    bench.end()
+}
+
+#[tokio::test]
+async fn a_name_that_is_taken_takes_over_what_was_said_with_it() -> AppResult<()> {
+    let bench = Bench::new()?;
+    bench.downloads(&[("aa", "Show", &["Show.S01E01.mkv"]), ("bb", "Shw", &["Shw.S01E02.mkv"])])?;
+    bench.look().await;
+    let (show, other) = (bench.page("Show").await?.card.id, bench.page("Shw").await?.card.id);
+    bench.library.rename(show.clone(), TitleFacts { anime: Some(false), ..facts("Show", None, Kind::Series) }).await?;
+    assert_eq!(bench.library.rename(other, TitleFacts { anime: Some(true), ..facts("Show", None, Kind::Series) }).await?, show);
+    assert!(bench.library.title(show).await?.card.anime, "said last");
     bench.end()
 }
 

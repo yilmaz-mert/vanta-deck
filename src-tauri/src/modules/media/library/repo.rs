@@ -14,7 +14,10 @@ use crate::core::playable::PlayRole;
 pub struct Title {
     pub id: String,
     pub kind: Kind,
+    /// As it is stored: the folder its files lie in counts too ([`AnimeFolder`]).
     pub anime: bool,
+    /// Somebody said whether it is one: then the folder does not count.
+    pub anime_by_user: bool,
     pub name: String,
     pub year: Option<u32>,
     /// Somebody said what it is.
@@ -50,6 +53,14 @@ pub struct Root {
     pub id: i64,
     pub path: PathBuf,
     pub added_at: i64,
+}
+
+/// A folder somebody said that of, whether the library reads it or a folder
+/// around it. What lies deeper and says something else counts for itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnimeFolder {
+    pub path: PathBuf,
+    pub anime: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,10 +118,10 @@ pub struct Kept {
 }
 
 fn title_of(r: &Row<'_>) -> rusqlite::Result<Title> {
-    Ok(Title { id: r.get(0)?, kind: Kind::from_tag(&r.get::<_, String>(1)?), anime: r.get(2)?, name: r.get(3)?, year: r.get(4)?, by_user: r.get(5)?, added_at: r.get(6)? })
+    Ok(Title { id: r.get(0)?, kind: Kind::from_tag(&r.get::<_, String>(1)?), anime: r.get(2)?, name: r.get(3)?, year: r.get(4)?, by_user: r.get(5)?, added_at: r.get(6)?, anime_by_user: r.get(7)? })
 }
 
-const TITLE: &str = "SELECT id, kind, anime, name, year, by_user, added_at FROM media_titles";
+const TITLE: &str = "SELECT id, kind, anime, name, year, by_user, added_at, anime_by_user FROM media_titles";
 
 pub fn kept(c: &Connection) -> AppResult<Kept> {
     let titles = c.prepare(&format!("{TITLE} ORDER BY added_at, id"))?.query_map([], title_of)?.collect::<Result<_, _>>()?;
@@ -155,6 +166,11 @@ pub fn left_out(c: &Connection) -> AppResult<Vec<(FileRow, bool)>> {
 
 pub fn roots(c: &Connection) -> AppResult<Vec<Root>> {
     let rows = c.prepare("SELECT id, path, added_at FROM media_roots ORDER BY added_at, id")?.query_map([], |r| Ok(Root { id: r.get(0)?, path: PathBuf::from(r.get::<_, String>(1)?), added_at: r.get(2)? }))?.collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+pub fn anime_folders(c: &Connection) -> AppResult<Vec<AnimeFolder>> {
+    let rows = c.prepare("SELECT path, anime FROM media_anime_folders ORDER BY path")?.query_map([], |r| Ok(AnimeFolder { path: PathBuf::from(r.get::<_, String>(0)?), anime: r.get(1)? }))?.collect::<Result<_, _>>()?;
     Ok(rows)
 }
 
@@ -218,8 +234,8 @@ pub fn is_same_film(c: &Connection, from: &str, to: &str) -> AppResult<()> {
 
 pub fn add_title(c: &Connection, title: &Title) -> AppResult<()> {
     c.execute(
-        "INSERT INTO media_titles (id, kind, anime, name, year, by_user, added_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![title.id, title.kind.tag(), title.anime, title.name, title.year, title.by_user, title.added_at],
+        "INSERT INTO media_titles (id, kind, anime, name, year, by_user, added_at, anime_by_user) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![title.id, title.kind.tag(), title.anime, title.name, title.year, title.by_user, title.added_at, title.anime_by_user],
     )?;
     Ok(())
 }
@@ -245,12 +261,15 @@ pub fn called(c: &Connection, key: &str, kind: Kind, year: Option<u32>) -> AppRe
     Ok(found.optional()?)
 }
 
+/// Whether it is an anime is not among it ([`decide_anime`]).
 pub fn decide_title(c: &Connection, title: &Title) -> AppResult<()> {
-    c.execute(
-        "UPDATE media_titles SET kind = ?2, anime = ?3, name = ?4, year = ?5, by_user = 1 WHERE id = ?1",
-        params![title.id, title.kind.tag(), title.anime, title.name, title.year],
-    )?;
+    c.execute("UPDATE media_titles SET kind = ?2, name = ?3, year = ?4, by_user = 1 WHERE id = ?1", params![title.id, title.kind.tag(), title.name, title.year])?;
     c.execute("UPDATE media_names SET by_user = 1 WHERE title = ?1", [&title.id])?;
+    Ok(())
+}
+
+pub fn decide_anime(c: &Connection, title: &str, anime: bool) -> AppResult<()> {
+    c.execute("UPDATE media_titles SET anime = ?2, anime_by_user = 1 WHERE id = ?1", params![title, anime])?;
     Ok(())
 }
 
@@ -263,8 +282,20 @@ pub fn decide_name(c: &Connection, name: &Name) -> AppResult<()> {
     Ok(())
 }
 
-/// Everything of `id` is `into`'s from now on.
+/// What somebody said of `id` counts for `into` too, unless they said it of that one itself.
+pub fn carry_anime(c: &Connection, id: &str, into: &str) -> AppResult<()> {
+    c.execute(
+        "UPDATE media_titles SET anime = (SELECT anime FROM media_titles WHERE id = ?1), anime_by_user = 1
+         WHERE id = ?2 AND anime_by_user = 0 AND EXISTS (SELECT 1 FROM media_titles WHERE id = ?1 AND anime_by_user = 1)",
+        [id, into],
+    )?;
+    Ok(())
+}
+
+/// Everything of `id` is `into`'s from now on, and what somebody said of it
+/// where nobody said anything of `into`.
 pub fn merge(c: &Connection, id: &str, into: &str) -> AppResult<()> {
+    carry_anime(c, id, into)?;
     c.execute("UPDATE media_files SET title = ?2 WHERE title = ?1", [id, into])?;
     c.execute("UPDATE media_names SET title = ?2, by_user = 1 WHERE title = ?1", [id, into])?;
     c.execute("DELETE FROM media_titles WHERE id = ?1", [id])?;
@@ -285,6 +316,16 @@ pub fn goes_along(c: &Connection, file: &str, title: &str) -> AppResult<()> {
 pub fn add_root(c: &Connection, path: &Path, now: i64) -> AppResult<i64> {
     c.execute("INSERT INTO media_roots (path, added_at) VALUES (?1, ?2)", params![path.to_string_lossy(), now])?;
     Ok(c.last_insert_rowid())
+}
+
+/// `anime: None`: nobody says anything of the folder any more.
+pub fn put_anime_folder(c: &Connection, path: &Path, anime: Option<bool>) -> AppResult<()> {
+    let path = path.to_string_lossy();
+    match anime {
+        Some(anime) => c.execute("INSERT INTO media_anime_folders (path, anime) VALUES (?1, ?2) ON CONFLICT (path) DO UPDATE SET anime = excluded.anime", params![path, anime])?,
+        None => c.execute("DELETE FROM media_anime_folders WHERE path = ?1", [path])?,
+    };
+    Ok(())
 }
 
 pub fn put_root(c: &Connection, root: &Root) -> AppResult<()> {
@@ -327,8 +368,12 @@ pub fn unwanted(c: &Connection, file: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// `id`, if nothing is left of it, not even a file that went.
-pub fn drop_if_empty(c: &Connection, id: &str) -> AppResult<()> {
-    c.execute("DELETE FROM media_titles WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM media_files WHERE title = ?1)", [id])?;
+/// Nothing is left of it, not even a file that went.
+pub fn is_empty(c: &Connection, id: &str) -> AppResult<bool> {
+    Ok(c.query_row("SELECT NOT EXISTS (SELECT 1 FROM media_files WHERE title = ?1)", [id], |r| r.get(0))?)
+}
+
+pub fn drop_title(c: &Connection, id: &str) -> AppResult<()> {
+    c.execute("DELETE FROM media_titles WHERE id = ?1", [id])?;
     Ok(())
 }

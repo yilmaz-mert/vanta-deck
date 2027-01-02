@@ -25,7 +25,7 @@ export function AskPanel({ page }: { page: TitlePage }) {
             {t.yes}
           </Button>
           {/* Said again by the user, it is settled. */}
-          <Button disabled={busy} onClick={() => say(() => ipc.media.rename(card.id, { name: card.name, year: card.year, kind: card.kind, anime: card.anime }))}>
+          <Button disabled={busy} onClick={() => say(() => ipc.media.rename(card.id, { name: card.name, year: card.year, kind: card.kind, anime: null }))}>
             {t.no}
           </Button>
         </div>

@@ -7,7 +7,7 @@ export const shell: Messages["shell"] = {
     "cloud-save": "Cloud Save",
     catalog: "Game Catalog",
     downloads: "Downloads",
-    media: "Films & Series",
+    media: "Films, Series, Anime",
     hardware: "Hardware & Fans",
     network: "Network",
     maintenance: "Maintenance & Automation",

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 
-use super::model::{Kind, MediaScan, ScanGroup};
+use super::model::{Kind, MediaScan, ScanGroup, TitleFacts};
 use super::scan::walk;
 use super::tests::{Bench, facts, of};
 use crate::core::error::{AppError, AppResult};
@@ -42,9 +42,24 @@ impl Bench {
     async fn add(&self, folder: &Path, also: &[&str], without: &[&str]) -> AppResult<()> {
         let scan = self.scan(folder).await?;
         let chosen = scan.groups.iter().filter(|group| (group.sure || also.contains(&group.name.as_str())) && !without.contains(&group.name.as_str())).map(|group| group.id).collect();
-        self.library.add_found(scan.token, chosen).await?;
+        self.library.add_found(scan.token, chosen, scan.anime).await?;
         self.look().await;
         Ok(())
+    }
+
+    /// Says of a folder whether what lies in it is anime, and takes nothing new in.
+    async fn say_anime(&self, folder: &Path, anime: bool) -> AppResult<()> {
+        let token = self.scan(folder).await?.token;
+        self.library.add_found(token, vec![], anime).await?;
+        self.look().await;
+        Ok(())
+    }
+
+    async fn anime(&self) -> AppResult<Vec<String>> {
+        let titles = self.library.list().await?.titles;
+        let mut names: Vec<String> = titles.into_iter().filter(|card| card.anime).map(|card| card.name).collect();
+        names.sort();
+        Ok(names)
     }
 
     fn close(&self) {
@@ -100,9 +115,9 @@ async fn nothing_of_a_folder_is_written_down_before_it_is_added() -> AppResult<(
     assert!(bench.names().await?.is_empty() && bench.library.roots().await?.is_empty() && bench.library.held().is_empty());
 
     let chosen = scan.groups.iter().filter(|group| group.sure).map(|group| group.id).collect();
-    let added = bench.library.add_found(scan.token.clone(), chosen).await?;
+    let added = bench.library.add_found(scan.token.clone(), chosen, false).await?;
     assert_eq!((added.titles, added.files), (2, 4));
-    assert!(matches!(bench.library.add_found(scan.token, vec![0]).await, Err(AppError::NotFound(_))), "only once");
+    assert!(matches!(bench.library.add_found(scan.token, vec![0], false).await, Err(AppError::NotFound(_))), "only once");
     bench.look().await;
     assert_eq!(bench.names().await?, ["Dune (2021)", "Show"]);
     assert_eq!((bench.next("Show").await?.as_deref(), bench.subtitles("Dune").await?), (Some("S1E1"), vec!["tr.srt".into()]), "its folder is its own");
@@ -348,12 +363,12 @@ async fn a_look_that_was_ended_answers_nothing() -> AppResult<()> {
     put(&films, &["Dune.2021.mkv"])?;
     let scan = bench.scan(&films).await?;
     bench.close();
-    assert!(matches!(bench.library.add_found(scan.token, vec![0]).await, Err(AppError::NotFound(_))));
+    assert!(matches!(bench.library.add_found(scan.token, vec![0], false).await, Err(AppError::NotFound(_))));
     let first = bench.scan(&films).await?;
     let second = bench.scan(&films).await?;
     bench.library.cancel_scan(&first.token);
-    assert!(bench.library.add_found(first.token, vec![0]).await.is_err(), "another one came after it");
-    bench.library.add_found(second.token, vec![]).await?;
+    assert!(bench.library.add_found(first.token, vec![0], false).await.is_err(), "another one came after it");
+    bench.library.add_found(second.token, vec![], false).await?;
     bench.look().await;
     assert!(bench.names().await?.is_empty() && bench.library.roots().await?.len() == 1, "the folder alone can be added too");
     for (folder, code) in [(bench.folder.join("none"), "media.folderMissing"), (std::path::PathBuf::from("x"), "media.folderMissing"), (std::path::PathBuf::from(std::env::var("SystemRoot").unwrap_or_default()).join("System32"), "media.folderSystem")] {
@@ -506,7 +521,7 @@ async fn what_a_download_left_half_done_waits_for_somebody() -> AppResult<()> {
     assert!(bench.names().await?.is_empty(), "it may not be all of it");
     let scan = bench.scan(&bench.folder).await?;
     assert_eq!((shown(&scan), scan.known), (vec!["Dune (2021) 1 unwanted".into()], 0));
-    bench.library.add_found(scan.token, vec![]).await?;
+    bench.library.add_found(scan.token, vec![], false).await?;
     assert_eq!(shown(&bench.scan(&bench.folder).await?), ["Dune (2021) 1 unwanted"]);
     bench.add(&bench.folder, &[], &[]).await?;
     assert_eq!(bench.names().await?, ["Dune (2021)"]);
@@ -541,7 +556,7 @@ async fn nobody_reads_a_folder_while_somebody_chooses() -> AppResult<()> {
     bench.look().await;
     assert_eq!(bench.names().await?, ["Dune (2021)", "Party (2019)"]);
     let chosen = scan.groups.iter().filter(|group| group.name == "Dune").map(|group| group.id).collect();
-    bench.library.add_found(scan.token, chosen).await?;
+    bench.library.add_found(scan.token, chosen, false).await?;
     bench.look().await;
     assert_eq!(bench.names().await?, ["Dune (2021)"]);
     bench.read_again().await;
@@ -898,5 +913,98 @@ async fn what_was_watched_and_deleted_comes_back_with_its_folder() -> AppResult<
     bench.look().await;
     bench.add(&films, &[], &[]).await?;
     assert_eq!(episodes().await?, before);
+    bench.end()
+}
+
+#[tokio::test]
+async fn what_lies_in_an_anime_folder_is_anime() -> AppResult<()> {
+    let bench = Bench::new()?;
+    let films = bench.folder.join("Films");
+    put(&films, &["Dune.2021.mkv", "Anime/Show.S01E01.mkv", "Anime/Real/Other.2020.mkv", "Anime/Real/Deep/Third.2019.mkv"])?;
+    bench.film_folder(&films);
+    bench.visit().await;
+    assert!(bench.anime().await?.is_empty());
+
+    // A folder inside the film folder has no row of its own, and keeps the word all the same.
+    let (inner, real) = (films.join("Anime"), films.join("Anime").join("Real"));
+    bench.say_anime(&inner, true).await?;
+    assert_eq!(bench.anime().await?, ["Other", "Show", "Third"]);
+    assert!(bench.scan(&inner).await?.anime && !bench.scan(&films).await?.anime);
+    assert_eq!(bench.library.roots().await?.into_iter().map(|root| (root.id, root.anime, root.anime_below)).collect::<Vec<_>>(), [(None, false, vec!["Anime".to_owned()])]);
+    bench.say_anime(&films, false).await?;
+    assert_eq!(bench.anime().await?.len(), 3, "nothing new was said of the folder around it");
+
+    // The nearest one counts.
+    bench.say_anime(&real, false).await?;
+    assert_eq!(bench.anime().await?, ["Show"]);
+    bench.say_anime(&films, true).await?;
+    assert_eq!(bench.anime().await?, ["Dune", "Show"]);
+    bench.say_anime(&films, false).await?;
+    assert_eq!(bench.anime().await?, ["Show"], "what was said of the folders in it is still there");
+
+    // What comes later is one too; what somebody said of a title itself counts more.
+    put(&films, &["Anime/New.S01E01.mkv"])?;
+    bench.read_again().await;
+    assert_eq!(bench.anime().await?, ["New", "Show"]);
+    let show = bench.page("Show").await?.card.id;
+    bench.library.rename(show, TitleFacts { anime: Some(false), ..facts("Show", None, Kind::Series) }).await?;
+    let dune = bench.page("Dune").await?.card.id;
+    bench.library.rename(dune, TitleFacts { anime: Some(true), ..facts("Dune", Some(2021), Kind::Film) }).await?;
+    assert_eq!(bench.anime().await?, ["Dune", "New"]);
+    bench.say_anime(&inner, false).await?;
+    assert_eq!(bench.anime().await?, ["Dune"]);
+    bench.end()
+}
+
+#[tokio::test]
+async fn an_anime_folder_keeps_its_word() -> AppResult<()> {
+    let bench = Bench::new()?;
+    let (shows, after) = (bench.folder.join("Shows"), bench.folder.join("After"));
+    put(&shows, &["Show.S01E01.mkv"])?;
+    bench.look().await;
+    let scan = bench.scan(&shows).await?;
+    assert!(!scan.anime);
+    bench.library.add_found(scan.token, vec![0], true).await?;
+    bench.look().await;
+    assert_eq!(bench.anime().await?, ["Show"]);
+    let root = bench.library.roots().await?.remove(0);
+    assert!(root.anime);
+
+    // Off the list and back, by another way to it.
+    bench.library.remove_root(root.id.unwrap_or_default()).await?;
+    bench.look().await;
+    assert!(bench.scan(&shows).await?.anime);
+    bench.add(&shows, &[], &[]).await?;
+    assert_eq!(bench.anime().await?, ["Show"]);
+    let link = bench.folder.join("Link");
+    junction(&link, &shows)?;
+    assert!(bench.scan(&link).await?.anime);
+    bench.say_anime(&link, false).await?;
+    assert!(bench.anime().await?.is_empty());
+    bench.say_anime(&link, true).await?;
+    assert_eq!(bench.anime().await?, ["Show"]);
+    std::fs::remove_dir(&link)?;
+
+    std::fs::rename(&shows, &after)?;
+    bench.films.moved(&shows, &after);
+    bench.look().await;
+    assert_eq!(bench.anime().await?, ["Show"], "it goes along with what was moved");
+    bench.end()
+}
+
+#[tokio::test]
+async fn a_file_that_is_gone_makes_nothing_an_anime() -> AppResult<()> {
+    let bench = Bench::new()?;
+    let films = bench.folder.join("Films");
+    put(&films, &["Anime/Show.S01E01.mkv", "Show.S01E02.mkv"])?;
+    bench.film_folder(&films);
+    bench.visit().await;
+    bench.say_anime(&films.join("Anime"), true).await?;
+    assert_eq!(bench.anime().await?, ["Show"]);
+    std::fs::remove_file(films.join("Anime").join("Show.S01E01.mkv"))?;
+    let missing = bench.library.sync(Vec::new()).await;
+    bench.library.sync(missing).await;
+    assert_eq!(bench.names().await?, ["Show"]);
+    assert!(bench.anime().await?.is_empty(), "what is left of it lies somewhere else");
     bench.end()
 }

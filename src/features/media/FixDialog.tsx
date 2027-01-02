@@ -18,7 +18,8 @@ export function FixDialog({ card, onClose }: { card: TitleCard; onClose: () => v
   const [name, setName] = useState(card.name);
   const [year, setYear] = useState(card.year === null ? "" : String(card.year));
   const [kind, setKind] = useState<TitleKind>(card.kind);
-  const [anime, setAnime] = useState(card.anime);
+  /** `null`: as it was. Then the folder its files lie in goes on saying it. */
+  const [anime, setAnime] = useState<boolean | null>(null);
   const [into, setInto] = useState("");
   const [busy, setBusy] = useState(false);
   const read = readYear(year);
@@ -28,7 +29,7 @@ export function FixDialog({ card, onClose }: { card: TitleCard; onClose: () => v
 
   // Only what is of one kind can be one title: another kind is said first.
   const merge = async () => {
-    const id = kind === card.kind ? card.id : await ipc.media.rename(card.id, { name: card.name, year: card.year, kind, anime: card.anime });
+    const id = kind === card.kind ? card.id : await ipc.media.rename(card.id, { name: card.name, year: card.year, kind, anime: null });
     return id === into ? id : ipc.media.merge(id, into);
   };
 
@@ -58,7 +59,7 @@ export function FixDialog({ card, onClose }: { card: TitleCard; onClose: () => v
               <span className="text-[13px] font-medium text-foreground">{f.kind}</span>
               <Segmented label={f.kind} options={f.kinds} value={kind} onChange={(k) => (setKind(k), setInto(""))} />
             </div>
-            <ToggleRow title={f.anime} hint={f.animeHint} checked={anime} disabled={merging} onChange={setAnime} />
+            <ToggleRow title={f.anime} hint={f.animeHint} checked={anime ?? card.anime} disabled={merging} onChange={(on) => setAnime(on === card.anime ? null : on)} />
             {others.length === 0 ? null : (
               <Field id="media-into" label={f.merge} hint={f.mergeHint} className="border-t border-hairline pt-5">
                 <Select id="media-into" value={into} onValueChange={setInto} options={[{ value: "", label: f.apart }, ...others.map((x) => ({ value: x.id, label: x.year === null ? x.name : `${x.name} (${x.year})` }))]} />

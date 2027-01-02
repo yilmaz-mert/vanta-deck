@@ -739,6 +739,15 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE media_packs ADD COLUMN root INTEGER REFERENCES media_roots(id) ON DELETE SET NULL;
     ALTER TABLE media_packs ADD COLUMN shares_folder INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE media_files ADD COLUMN left_out TEXT CHECK (left_out IN ('folder', 'user'));",
+    // 51 — Who said that a title is an anime, and folders whose films all are.
+    // Until now only somebody could have said it of a title. A folder is named
+    // by its path: it may lie inside one that is read, and have no row there.
+    "ALTER TABLE media_titles ADD COLUMN anime_by_user INTEGER NOT NULL DEFAULT 0;
+    UPDATE media_titles SET anime_by_user = 1 WHERE anime = 1;
+    CREATE TABLE media_anime_folders (
+        path  TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
+        anime INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Clone)]
@@ -1293,6 +1302,23 @@ mod tests {
             c.execute("UPDATE media_packs SET root = 1", [])?;
             c.execute("DELETE FROM media_roots", [])?;
             assert_eq!(c.query_row("SELECT root FROM media_packs", [], |r| r.get::<_, Option<i64>>(0))?, None, "the pack is still there");
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn migration_51_keeps_what_somebody_called_an_anime() -> AppResult<()> {
+        let conn = Connection::open_in_memory()?;
+        for sql in &MIGRATIONS[..50] {
+            conn.execute_batch(sql)?;
+        }
+        conn.pragma_update(None, "user_version", 50)?;
+        conn.execute("INSERT INTO media_titles (id, kind, anime, name, by_user, added_at) VALUES ('a', 'series', 1, 'A', 1, 1), ('b', 'film', 0, 'B', 1, 1), ('c', 'film', 0, 'C', 0, 1)", [])?;
+        let db = Db::configure(conn)?;
+        db.run_blocking(|c| {
+            let titles: Vec<(String, bool, bool)> = c.prepare("SELECT id, anime, anime_by_user FROM media_titles ORDER BY id")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?;
+            assert_eq!(titles, [("a".to_owned(), true, true), ("b".to_owned(), false, false), ("c".to_owned(), false, false)]);
+            assert_eq!(c.query_row("SELECT COUNT(*) FROM media_anime_folders", [], |r| r.get::<_, i64>(0))?, 0);
             Ok(())
         })
     }

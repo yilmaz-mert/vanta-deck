@@ -29,6 +29,7 @@
 //! `group` (whose a file is; pure) · `view` (the list and the
 //! pages; pure) · `service` · `model`.
 
+mod anime;
 pub mod commands;
 #[cfg(test)]
 mod folder_tests;

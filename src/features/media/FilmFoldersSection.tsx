@@ -69,7 +69,7 @@ export function FilmFoldersSection() {
           <ul className="mt-1">
             {roots.map((root) => {
               const { id } = root;
-              const told = [id === null ? f.own : null, root.missing ? f.missing : root.unknown ? f.unknown(root.unknown) : null].filter((x) => x !== null).join(" · ");
+              const told = [id === null ? f.own : null, root.anime ? f.anime : root.animeBelow.length > 0 ? f.animeBelow(root.animeBelow.join(", ")) : null, root.missing ? f.missing : root.unknown ? f.unknown(root.unknown) : null].filter((x) => x !== null).join(" · ");
               return (
                 <li key={id ?? "own"} className="flex min-h-14 items-center gap-3 border-b border-hairline py-2.5 last:border-b-0">
                   <div className="min-w-0 flex-1">
