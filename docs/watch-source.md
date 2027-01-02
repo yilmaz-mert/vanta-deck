@@ -11,8 +11,8 @@ Kod: `core/source_tool` (ne zaman çalışır, süreç), `core/released_program.
 1. Sayfa ilk açıldığında Vanta, deponun en yeni yayınından `watch-source.json` ile imzasını indirir.
 2. İmzayı, içine gömülü açık anahtarla denetler. Tutmazsa hiçbir şey inmez.
 3. Programı indirir; boyutu ve SHA-256'yı bu dosyayla karşılaştırır. İkisi de her çalıştırmada yeniden denetlenir.
-4. `status` ile programın çalıştığını görür, sonra `sync` ve `list` komutlarını verir.
-5. `list` yanıtını kendi veritabanına yazar. Afişleri yalnızca ekrana gelince indirir.
+4. `status` ile programın çalıştığını görür, sonra `sync` ve `catalog` komutlarını verir.
+5. `catalog` yanıtını kendi veritabanına yazar. Afişleri yalnızca ekrana gelince indirir.
 6. Sonra günde bir kez ve Yenile'ye basılınca çalışır. Arada açık kalan bir süreç yoktur.
 
 Bir şey ters giderse sayfadaki liste olduğu gibi kalır.
@@ -31,7 +31,7 @@ watch-source.exe <komut> --db <dosya>
 |---|---|---|
 | `status` | Çalıştığını gösterir. Veritabanı henüz yokken de çağrılır | Yanıtın başı (aşağıda) ya da bir hata |
 | `sync` | Kaynağını okur, veritabanına yazar | Boş olmayan herhangi bir metin |
-| `list` | Bildiği her şeyi verir, ağa çıkmaz | Yanıtın tamamı |
+| `catalog` | Bildiği her şeyi verir, ağa çıkmaz | Yanıtın tamamı |
 
 - Başarıda çıkış kodu `0`, hatada başka bir sayıdır.
 - Her an kapatılabilir. Yarım kalan `sync` bir sonrakinde kaldığı yerden sürmelidir.
@@ -66,7 +66,7 @@ stderr'in **son** satırı:
 
 Başka bir kod "program çalışmadı" sayılır.
 
-## `list` yanıtı
+## `catalog` yanıtı
 
 UTF-8 JSON:
 
@@ -111,6 +111,7 @@ UTF-8 JSON:
 - `cursor`: bildiklerin değişince değişen herhangi bir metin.
 - `complete`: kaynak en az bir kez sonuna dek okunduysa `true`. `false` iken Vanta hiçbir şey yazmaz.
 - Listede olmayan yapım katalogdan çıkar: her seferinde hepsini ver. Boş liste hata sayılır, kataloğu silmez.
+- `kind` yalnızca `film` ya da `series`'tir. Anime, `series` (ya da `film`) olarak verilir ve `anime: true` ile işaretlenir; `anime` diye bir `kind` yoktur.
 
 | Alan | Kural |
 |---|---|
@@ -136,7 +137,7 @@ pnpm tauri dev
 
 İzleme Kataloğu açılınca program çalışır. Atlanan yapımların nedeni konsolda yazar (`does not fit`). Bu yol yalnızca geliştirme derlemesinde vardır.
 
-Geliştirme derlemesi, kurulu uygulamanın veritabanını kullanır: denediğin liste orada kalır, sonraki `list` onun yerine geçer.
+Geliştirme derlemesi, kurulu uygulamanın veritabanını kullanır: denediğin liste orada kalır, sonraki `catalog` onun yerine geçer.
 
 ## Bağlamak
 

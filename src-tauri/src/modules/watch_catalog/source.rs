@@ -17,17 +17,17 @@ use crate::core::source_tool::{Machine, Shelf, SourceTool, Standing, Step, Store
 /// The repository of the program on GitHub.
 macro_rules! repo {
     () => {
-        "yilmaz-mert/watch-source"
+        "yilmaz-mert/media-sync"
     };
 }
 
 pub static SPEC: Spec = Spec {
     label: "watch-source",
     key: include_str!("../../../sidecars/watch-source.pub"),
-    note: "watch-source.json",
+    note: "media-sync.json",
     newest: concat!("https://github.com/", repo!(), "/releases/latest/download/"),
     releases: concat!("https://github.com/", repo!(), "/releases/download/"),
-    program: "watch-source.exe",
+    program: "media-sync.exe",
     licence: ("LICENSE.txt", include_str!("../../../sidecars/watch-source.LICENSE.txt")),
     licences: &["THIRD-PARTY-LICENSES.txt", "RUST-STANDARD-LIBRARY-LICENSES.html"],
     contract: 1,
@@ -60,7 +60,7 @@ pub fn open<M: Machine>(db: Db, machine: M, root: std::path::PathBuf, trust: cra
 }
 
 impl Shelf for Titles {
-    const ANSWERS: &'static [&'static str] = &["list"];
+    const ANSWERS: &'static [&'static str] = &["catalog"];
     const DATABASE: &'static str = "watch.db";
 
     fn standing(&self, c: &Connection) -> AppResult<Standing> {

@@ -18,7 +18,7 @@ use crate::core::sidecar::LockedBinary;
 use crate::core::signed_release::Download;
 use crate::core::source_tool::answer::Unreadable;
 use crate::core::source_tool::run::{Failure, Progress, Running};
-use crate::core::source_tool::{DAY, Machine, Outcome, SPREAD, Why};
+use crate::core::source_tool::{DAY, Machine, Outcome, SPREAD, Shelf, Why};
 use crate::core::test_support::scratch;
 
 const NOW: i64 = 1_800_000_000;
@@ -71,7 +71,7 @@ impl Machine for Fake {
 
     fn run(&self, _: &Path, command: &str, _: &Path, _: &Running, _: &mut dyn FnMut(Progress)) -> Result<Vec<u8>, Failure> {
         held(&self.asked).push(command.into());
-        if command != "list" {
+        if !source::Titles::ANSWERS.contains(&command) {
             return Ok(answer("", &[]));
         }
         let mut answers = held(&self.answers);
@@ -131,7 +131,7 @@ async fn its_list_takes_the_place_of_the_one_before() -> AppResult<()> {
     let world = World::new(true, vec![answer("1", &[film("a"), film("b")]), answer("2", &[film("b"), film("c")])])?;
     assert!(world.source.page_opened().await? && !world.source.due().await?);
     assert_eq!(world.source.run(Why::Page).await, Outcome::Updated(2));
-    assert_eq!(*held(&world.source.machine().asked), ["newest", "status", "sync", "list"]);
+    assert_eq!(*held(&world.source.machine().asked), ["newest", "status", "sync", "catalog"]);
     assert_eq!(world.names().await?, ["Film a", "Film b"]);
     assert_eq!(world.source.run(Why::User).await, Outcome::Updated(1));
     assert_eq!(world.names().await?, ["Film b", "Film c"]);
