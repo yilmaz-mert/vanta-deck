@@ -9,6 +9,7 @@ import { StatusDot, type StatusTone } from "@/components/ui/status-dot";
 import { ToggleRow } from "@/components/ui/toggle-row";
 import { getLocale, intlTag, LOCALE_NAMES, useT } from "@/i18n";
 import type { PlayerState } from "@/lib/tauri";
+import { EmakiMark } from "./EmakiMark";
 import { firstOptions, languageOptions, picksLanguage, type SetupState, secondOptions, setupState, withFirst, withSecond } from "./player-view";
 import { SetupLine } from "./SetupLine";
 
@@ -45,7 +46,10 @@ function Program({ state }: { state: PlayerState | null }) {
         }
       />
       <div className="flex flex-col gap-4 px-5 pt-1 pb-5">
-        <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{s.about}</p>
+        <div className="flex items-center gap-4">
+          <EmakiMark />
+          <p className="max-w-[68ch] text-[13px] leading-relaxed text-muted-foreground">{s.about}</p>
+        </div>
         {now === "unavailable" ? <p className="max-w-[68ch] text-[12px] leading-relaxed text-muted-foreground">{s.unavailable}</p> : null}
         {offers ? (
           <>

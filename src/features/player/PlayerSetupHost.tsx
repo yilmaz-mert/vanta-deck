@@ -4,6 +4,7 @@ import { BusyButton } from "@/components/ui/busy-button";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogBody } from "@/components/ui/dialog";
 import { useT } from "@/i18n";
+import { EmakiMark } from "./EmakiMark";
 import { SetupLine } from "./SetupLine";
 
 /** Before the first film: the player is not on this computer yet. Once it is, the film opens by itself. */
@@ -15,7 +16,7 @@ export function PlayerSetupHost() {
 
   return (
     <Dialog open={asking !== null} onOpenChange={(open) => (open ? undefined : leaveSetup())}>
-      <DialogContent size="sm" title={s.title} description={s.body}>
+      <DialogContent size="sm" art={<EmakiMark />} title={s.title} description={s.body}>
         <DialogBody>
           <SetupLine />
         </DialogBody>
